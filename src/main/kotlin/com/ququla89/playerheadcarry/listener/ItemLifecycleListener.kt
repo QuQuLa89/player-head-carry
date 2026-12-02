@@ -100,14 +100,15 @@ class ItemLifecycleListener(
         val sessionIds = headItemFactory.findSessionIdsInItem(item.itemStack)
         if (sessionIds.isEmpty()) return
 
-        val causeLabel = when (event.cause) {
-            EntityDamageEvent.DamageCause.LAVA -> "溶岩"
-            EntityDamageEvent.DamageCause.FIRE, EntityDamageEvent.DamageCause.FIRE_TICK -> "炎"
-            EntityDamageEvent.DamageCause.CONTACT -> "サボテン"
-            EntityDamageEvent.DamageCause.VOID -> "奈落"
-            EntityDamageEvent.DamageCause.BLOCK_EXPLOSION, EntityDamageEvent.DamageCause.ENTITY_EXPLOSION -> "爆発"
-            else -> "破壊"
-        }
+        val causeLabel =
+            when (event.cause) {
+                EntityDamageEvent.DamageCause.LAVA -> "溶岩"
+                EntityDamageEvent.DamageCause.FIRE, EntityDamageEvent.DamageCause.FIRE_TICK -> "炎"
+                EntityDamageEvent.DamageCause.CONTACT -> "サボテン"
+                EntityDamageEvent.DamageCause.VOID -> "奈落"
+                EntityDamageEvent.DamageCause.BLOCK_EXPLOSION, EntityDamageEvent.DamageCause.ENTITY_EXPLOSION -> "爆発"
+                else -> "破壊"
+            }
 
         plugin.server.scheduler.runTask(
             plugin,
@@ -124,24 +125,26 @@ class ItemLifecycleListener(
     @EventHandler(priority = EventPriority.MONITOR)
     fun onEntityRemove(event: EntityRemoveEvent) {
         val item = event.entity as? Item ?: return
-        val isDestructionCause = when (event.cause) {
-            EntityRemoveEvent.Cause.DEATH,
-            EntityRemoveEvent.Cause.DESPAWN,
-            EntityRemoveEvent.Cause.OUT_OF_WORLD,
-            EntityRemoveEvent.Cause.EXPLODE,
-            -> true
-            else -> false
-        }
+        val isDestructionCause =
+            when (event.cause) {
+                EntityRemoveEvent.Cause.DEATH,
+                EntityRemoveEvent.Cause.DESPAWN,
+                EntityRemoveEvent.Cause.OUT_OF_WORLD,
+                EntityRemoveEvent.Cause.EXPLODE,
+                -> true
+                else -> false
+            }
         if (!isDestructionCause) return
 
         val sessionIds = headItemFactory.findSessionIdsInItem(item.itemStack)
         if (sessionIds.isEmpty()) return
 
-        val reason = if (event.cause == EntityRemoveEvent.Cause.DESPAWN) {
-            "頭ブロックが5分経過してロストしたため死亡しました。"
-        } else {
-            "頭ブロックが消滅したため死亡しました。"
-        }
+        val reason =
+            if (event.cause == EntityRemoveEvent.Cause.DESPAWN) {
+                "頭ブロックが5分経過してロストしたため死亡しました。"
+            } else {
+                "頭ブロックが消滅したため死亡しました。"
+            }
         for (sessionId in sessionIds) {
             carryManager.killVictim(sessionId, reason)
         }

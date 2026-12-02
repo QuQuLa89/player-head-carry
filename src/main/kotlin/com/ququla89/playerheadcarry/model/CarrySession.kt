@@ -11,11 +11,12 @@ data class BlockPos(
     val y: Int,
     val z: Int,
 ) {
-    fun toCenterLocation(world: World): Location =
-        Location(world, x + 0.5, y + 0.5, z + 0.5)
+    fun toCenterLocation(world: World): Location = Location(world, x + 0.5, y + 0.5, z + 0.5)
 
-    fun toHeadCameraLocation(world: World, yaw: Float): Location =
-        Location(world, x + 0.5, y + 1.35, z + 0.5, yaw, 0f)
+    fun toHeadCameraLocation(
+        world: World,
+        yaw: Float,
+    ): Location = Location(world, x + 0.5, y + 1.35, z + 0.5, yaw, 0f)
 
     fun chunkKey(): ChunkKey = ChunkKey(worldUuid, x shr 4, z shr 4)
 
@@ -44,8 +45,7 @@ data class StoredLocation(
     val yaw: Float,
     val pitch: Float,
 ) {
-    fun toLocation(world: World): Location =
-        Location(world, x, y, z, yaw, pitch)
+    fun toLocation(world: World): Location = Location(world, x, y, z, yaw, pitch)
 
     companion object {
         fun from(location: Location): StoredLocation =
@@ -61,17 +61,31 @@ data class StoredLocation(
 }
 
 sealed interface HeadLocationState {
-    data class HeldByPlayer(val holderUuid: UUID) : HeadLocationState
+    data class HeldByPlayer(
+        val holderUuid: UUID,
+    ) : HeadLocationState
 
-    data class InContainer(val pos: BlockPos) : HeadLocationState
+    data class InContainer(
+        val pos: BlockPos,
+    ) : HeadLocationState
 
-    data class InEntityInventory(val entityUuid: UUID) : HeadLocationState
+    data class InEntityInventory(
+        val entityUuid: UUID,
+    ) : HeadLocationState
 
-    data class InItemFrame(val frameUuid: UUID) : HeadLocationState
+    data class InItemFrame(
+        val frameUuid: UUID,
+    ) : HeadLocationState
 
-    data class Dropped(val itemEntityUuid: UUID, val lastPos: BlockPos) : HeadLocationState
+    data class Dropped(
+        val itemEntityUuid: UUID,
+        val lastPos: BlockPos,
+    ) : HeadLocationState
 
-    data class PlacedBlock(val pos: BlockPos, val yaw: Float) : HeadLocationState
+    data class PlacedBlock(
+        val pos: BlockPos,
+        val yaw: Float,
+    ) : HeadLocationState
 
     data object PendingResolution : HeadLocationState
 }

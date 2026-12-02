@@ -19,7 +19,9 @@ import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.Plugin
 import java.util.UUID
 
-class HeadItemFactory(plugin: Plugin) {
+class HeadItemFactory(
+    plugin: Plugin,
+) {
     val sessionKey: NamespacedKey = NamespacedKey(plugin, "carry_session_id")
     val victimKey: NamespacedKey = NamespacedKey(plugin, "carry_victim_uuid")
 
@@ -33,14 +35,17 @@ class HeadItemFactory(plugin: Plugin) {
         val meta = item.itemMeta as SkullMeta
         meta.playerProfile = victimProfile
         meta.displayName(
-            Component.text("${victimName} の頭", NamedTextColor.GOLD)
+            Component
+                .text("$victimName の頭", NamedTextColor.GOLD)
                 .decoration(TextDecoration.ITALIC, false),
         )
         meta.lore(
             listOf(
-                Component.text("持ち運び中のプレイヤー", NamedTextColor.GRAY)
+                Component
+                    .text("持ち運び中のプレイヤー", NamedTextColor.GRAY)
                     .decoration(TextDecoration.ITALIC, false),
-                Component.text("設置後: SHIFT + 右クリックで解放", NamedTextColor.YELLOW)
+                Component
+                    .text("設置後: SHIFT + 右クリックで解放", NamedTextColor.YELLOW)
                     .decoration(TextDecoration.ITALIC, false),
             ),
         )
@@ -49,7 +54,10 @@ class HeadItemFactory(plugin: Plugin) {
         return item
     }
 
-    fun createReplacementHead(session: CarrySession, server: Server): ItemStack {
+    fun createReplacementHead(
+        session: CarrySession,
+        server: Server,
+    ): ItemStack {
         val online = server.getPlayer(session.victimUuid)
         val profile = online?.playerProfile ?: server.createProfile(session.victimUuid, session.victimName)
         return createHeadItem(profile, session.victimUuid, session.victimName, session.sessionId)
@@ -82,7 +90,10 @@ class HeadItemFactory(plugin: Plugin) {
         return result
     }
 
-    private fun collectSessionIds(item: ItemStack?, out: MutableSet<UUID>) {
+    private fun collectSessionIds(
+        item: ItemStack?,
+        out: MutableSet<UUID>,
+    ) {
         if (item == null || item.type == Material.AIR) return
         extractSessionId(item)?.let { out.add(it) }
         if (!item.hasItemMeta()) return
@@ -207,7 +218,10 @@ class HeadItemFactory(plugin: Plugin) {
         return count
     }
 
-    private fun countOccurrencesInItem(item: ItemStack?, sessionId: UUID): Int {
+    private fun countOccurrencesInItem(
+        item: ItemStack?,
+        sessionId: UUID,
+    ): Int {
         if (item == null || item.type == Material.AIR) return 0
         var count = 0
         if (extractSessionId(item) == sessionId) {

@@ -96,17 +96,18 @@ class CarryManagerTest {
         val sessionStore = mock(SessionStore::class.java)
         val soundCounter = SoundCounter()
 
-        val carryManager = CarryManager(
-            plugin = plugin,
-            server = server,
-            headItemFactory = headItemFactory,
-            chunkTicketManager = chunkTicketManager,
-            cameraAnchorManager = cameraAnchorManager,
-            sessionStore = sessionStore,
-            scheduleLater = { _, task -> task.run() },
-            onCaptureSound = { _, _ -> soundCounter.captureCalls++ },
-            onReleaseSound = { _, _ -> soundCounter.releaseCalls++ },
-        )
+        val carryManager =
+            CarryManager(
+                plugin = plugin,
+                server = server,
+                headItemFactory = headItemFactory,
+                chunkTicketManager = chunkTicketManager,
+                cameraAnchorManager = cameraAnchorManager,
+                sessionStore = sessionStore,
+                scheduleLater = { _, task -> task.run() },
+                onCaptureSound = { _, _ -> soundCounter.captureCalls++ },
+                onReleaseSound = { _, _ -> soundCounter.releaseCalls++ },
+            )
         return Harness(
             plugin = plugin,
             server = server,
@@ -209,12 +210,13 @@ class CarryManagerTest {
         val h = createHarness()
         val topInv = mock(Inventory::class.java)
         val bottomInv = mock(PlayerInventory::class.java)
-        val listener = InventoryTrackListener(
-            plugin = h.plugin,
-            carryManager = h.carryManager,
-            headItemFactory = h.headItemFactory,
-            isEnderChest = { it === topInv },
-        )
+        val listener =
+            InventoryTrackListener(
+                plugin = h.plugin,
+                carryManager = h.carryManager,
+                headItemFactory = h.headItemFactory,
+                isEnderChest = { it === topInv },
+            )
         val trackedId = UUID.randomUUID()
 
         val view = mock(InventoryView::class.java)

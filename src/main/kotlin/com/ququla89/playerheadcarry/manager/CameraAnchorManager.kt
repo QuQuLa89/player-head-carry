@@ -46,7 +46,9 @@ object HeadOrientation {
         }
 }
 
-class CameraAnchorManager(private val plugin: Plugin) {
+class CameraAnchorManager(
+    private val plugin: Plugin,
+) {
     private val anchorKey = NamespacedKey(plugin, "camera_anchor_session_id")
 
     fun ensureAnchor(
@@ -70,15 +72,16 @@ class CameraAnchorManager(private val plugin: Plugin) {
             }
         }
 
-        val anchor = world.spawn(location, TextDisplay::class.java) { display ->
-            display.isPersistent = false
-            display.isInvulnerable = true
-            display.isSilent = true
-            display.text(Component.empty())
-            display.backgroundColor = Color.fromARGB(0, 0, 0, 0)
-            display.teleportDuration = 1
-            display.persistentDataContainer.set(anchorKey, PersistentDataType.STRING, sessionId.toString())
-        }
+        val anchor =
+            world.spawn(location, TextDisplay::class.java) { display ->
+                display.isPersistent = false
+                display.isInvulnerable = true
+                display.isSilent = true
+                display.text(Component.empty())
+                display.backgroundColor = Color.fromARGB(0, 0, 0, 0)
+                display.teleportDuration = 1
+                display.persistentDataContainer.set(anchorKey, PersistentDataType.STRING, sessionId.toString())
+            }
         return anchor
     }
 

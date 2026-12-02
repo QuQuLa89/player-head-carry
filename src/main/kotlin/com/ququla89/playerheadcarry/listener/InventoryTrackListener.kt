@@ -59,12 +59,12 @@ class InventoryTrackListener(
                     event.click == ClickType.NUMBER_KEY &&
                         player != null &&
                         headItemFactory.findSessionIdsInItem(player.inventory.getItem(event.hotbarButton)).isNotEmpty()
-                    ) ||
+                ) ||
                 (
                     event.click == ClickType.SWAP_OFFHAND &&
                         player != null &&
                         headItemFactory.findSessionIdsInItem(player.inventory.itemInOffHand).isNotEmpty()
-                    )
+                )
 
         if (touchesTracked) {
             val bottom = event.view.bottomInventory
@@ -96,9 +96,10 @@ class InventoryTrackListener(
             val heldState = session.locationState as? HeadLocationState.HeldByPlayer
             val isDirectStackedHead = headItemFactory.extractSessionId(cursor) == id && cursor.amount > 1
             val totalInInv = headItemFactory.countOccurrencesInInventory(player.inventory, null, id)
-            val isDuplicate = heldState?.holderUuid != player.uniqueId ||
-                isDirectStackedHead ||
-                (totalInInv >= 1 && id !in currentIds)
+            val isDuplicate =
+                heldState?.holderUuid != player.uniqueId ||
+                    isDirectStackedHead ||
+                    (totalInInv >= 1 && id !in currentIds)
 
             if (isDuplicate) {
                 event.isCancelled = true
@@ -170,11 +171,12 @@ class InventoryTrackListener(
         val sessionIds = headItemFactory.findSessionIdsInItem(event.item)
         if (sessionIds.isEmpty()) return
         val target = event.targetEntity
-        val state = if (target is Player) {
-            HeadLocationState.HeldByPlayer(target.uniqueId)
-        } else {
-            HeadLocationState.InEntityInventory(target.uniqueId)
-        }
+        val state =
+            if (target is Player) {
+                HeadLocationState.HeldByPlayer(target.uniqueId)
+            } else {
+                HeadLocationState.InEntityInventory(target.uniqueId)
+            }
         for (sessionId in sessionIds) {
             carryManager.updateLocation(sessionId, state)
         }
@@ -194,9 +196,10 @@ class InventoryTrackListener(
             return
         }
         if (state is TileStateInventoryHolder) {
-            val hasTracked = state.inventory.contents.any {
-                headItemFactory.findSessionIdsInItem(it).isNotEmpty()
-            }
+            val hasTracked =
+                state.inventory.contents.any {
+                    headItemFactory.findSessionIdsInItem(it).isNotEmpty()
+                }
             if (hasTracked) {
                 event.isCancelled = true
             }
@@ -219,14 +222,15 @@ class InventoryTrackListener(
             }
             is ArmorStand -> {
                 val equip = entity.equipment
-                val items = listOf(
-                    equip.helmet,
-                    equip.chestplate,
-                    equip.leggings,
-                    equip.boots,
-                    equip.itemInMainHand,
-                    equip.itemInOffHand,
-                )
+                val items =
+                    listOf(
+                        equip.helmet,
+                        equip.chestplate,
+                        equip.leggings,
+                        equip.boots,
+                        equip.itemInMainHand,
+                        equip.itemInOffHand,
+                    )
                 if (items.any { headItemFactory.findSessionIdsInItem(it).isNotEmpty() }) {
                     event.isCancelled = true
                 }

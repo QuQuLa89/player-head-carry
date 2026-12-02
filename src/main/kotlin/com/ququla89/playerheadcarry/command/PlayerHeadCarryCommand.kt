@@ -12,7 +12,8 @@ import org.bukkit.entity.Player
 
 class PlayerHeadCarryCommand(
     private val carryManager: CarryManager,
-) : CommandExecutor, TabCompleter {
+) : CommandExecutor,
+    TabCompleter {
     override fun onCommand(
         sender: CommandSender,
         command: Command,
@@ -32,19 +33,21 @@ class PlayerHeadCarryCommand(
             }
             sender.sendMessage(Component.text("持ち運びセッション一覧 (${sessions.size}件):", NamedTextColor.GOLD))
             for (s in sessions) {
-                val stateLabel = when (val st = s.locationState) {
-                    is HeadLocationState.HeldByPlayer -> "所持者=${st.holderUuid}"
-                    is HeadLocationState.InContainer -> "コンテナ=(${st.pos.x}, ${st.pos.y}, ${st.pos.z})"
-                    is HeadLocationState.InEntityInventory -> "エンティティ=${st.entityUuid}"
-                    is HeadLocationState.InItemFrame -> "額縁=${st.frameUuid}"
-                    is HeadLocationState.Dropped -> "ドロップ=(${st.lastPos.x}, ${st.lastPos.y}, ${st.lastPos.z})"
-                    is HeadLocationState.PlacedBlock -> "設置=(${st.pos.x}, ${st.pos.y}, ${st.pos.z})"
-                    is HeadLocationState.PendingResolution -> when {
-                        s.pendingDeath -> "死亡予約"
-                        s.pendingReleaseLocation != null -> "解放予約"
-                        else -> "保留中"
+                val stateLabel =
+                    when (val st = s.locationState) {
+                        is HeadLocationState.HeldByPlayer -> "所持者=${st.holderUuid}"
+                        is HeadLocationState.InContainer -> "コンテナ=(${st.pos.x}, ${st.pos.y}, ${st.pos.z})"
+                        is HeadLocationState.InEntityInventory -> "エンティティ=${st.entityUuid}"
+                        is HeadLocationState.InItemFrame -> "額縁=${st.frameUuid}"
+                        is HeadLocationState.Dropped -> "ドロップ=(${st.lastPos.x}, ${st.lastPos.y}, ${st.lastPos.z})"
+                        is HeadLocationState.PlacedBlock -> "設置=(${st.pos.x}, ${st.pos.y}, ${st.pos.z})"
+                        is HeadLocationState.PendingResolution ->
+                            when {
+                                s.pendingDeath -> "死亡予約"
+                                s.pendingReleaseLocation != null -> "解放予約"
+                                else -> "保留中"
+                            }
                     }
-                }
                 sender.sendMessage(
                     Component.text("- ${s.victimName} [${s.sessionId.toString().take(8)}]: $stateLabel", NamedTextColor.WHITE),
                 )
@@ -58,17 +61,22 @@ class PlayerHeadCarryCommand(
                 return true
             }
             val targetName = args[1]
-            val session = carryManager.allSessions().firstOrNull {
-                it.victimName.equals(targetName, ignoreCase = true)
-            }
+            val session =
+                carryManager.allSessions().firstOrNull {
+                    it.victimName.equals(targetName, ignoreCase = true)
+                }
             if (session == null) {
                 sender.sendMessage(Component.text("対象プレイヤーのセッションが見つかりません: $targetName", NamedTextColor.RED))
                 return true
             }
-            val releaseLocation = when (sender) {
-                is Player -> sender.location
-                else -> sender.server.worlds.first().spawnLocation
-            }
+            val releaseLocation =
+                when (sender) {
+                    is Player -> sender.location
+                    else ->
+                        sender.server.worlds
+                            .first()
+                            .spawnLocation
+                }
             carryManager.releasePlayer(
                 sessionId = session.sessionId,
                 releaseLocation = releaseLocation,
@@ -94,7 +102,8 @@ class PlayerHeadCarryCommand(
             return listOf("status", "release").filter { it.startsWith(args[0], ignoreCase = true) }
         }
         if (args.size == 2 && args[0].equals("release", ignoreCase = true)) {
-            return carryManager.allSessions()
+            return carryManager
+                .allSessions()
                 .map { it.victimName }
                 .filter { it.startsWith(args[1], ignoreCase = true) }
         }

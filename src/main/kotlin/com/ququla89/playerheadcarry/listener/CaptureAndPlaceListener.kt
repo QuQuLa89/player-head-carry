@@ -37,7 +37,6 @@ import org.bukkit.event.player.PlayerArmorStandManipulateEvent
 import org.bukkit.event.player.PlayerInteractEntityEvent
 import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.inventory.EquipmentSlot
-import org.bukkit.inventory.ItemStack
 import org.bukkit.plugin.Plugin
 import java.util.UUID
 
@@ -204,10 +203,11 @@ class CaptureAndPlaceListener(
         if (player.isSneaking && isPlayerHeadBlock(block)) {
             val sessionId = resolveSessionIdFromPlacedBlock(block) ?: return
             event.isCancelled = true
-            val releaseLoc = block.location.clone().add(0.5, 0.0, 0.5).apply {
-                yaw = player.location.yaw
-                pitch = 0f
-            }
+            val releaseLoc =
+                block.location.clone().add(0.5, 0.0, 0.5).apply {
+                    yaw = player.location.yaw
+                    pitch = 0f
+                }
             carryManager.releasePlayer(
                 sessionId = sessionId,
                 releaseLocation = releaseLoc,
@@ -219,13 +219,15 @@ class CaptureAndPlaceListener(
 
         val state = block.state
         if (state is DecoratedPot || state is Shelf) {
-            val handIds = headItemFactory.findSessionIdsInItem(player.inventory.itemInMainHand) +
-                headItemFactory.findSessionIdsInItem(player.inventory.itemInOffHand)
+            val handIds =
+                headItemFactory.findSessionIdsInItem(player.inventory.itemInMainHand) +
+                    headItemFactory.findSessionIdsInItem(player.inventory.itemInOffHand)
             val relatedBlocks = if (state is Shelf) collectNearbyShelves(block) else listOf(block)
-            val containerHasTracked = relatedBlocks.any { shelfBlock ->
-                val holder = shelfBlock.state as? TileStateInventoryHolder ?: return@any false
-                holder.inventory.contents.any { headItemFactory.findSessionIdsInItem(it).isNotEmpty() }
-            }
+            val containerHasTracked =
+                relatedBlocks.any { shelfBlock ->
+                    val holder = shelfBlock.state as? TileStateInventoryHolder ?: return@any false
+                    holder.inventory.contents.any { headItemFactory.findSessionIdsInItem(it).isNotEmpty() }
+                }
             if (handIds.isEmpty() && !containerHasTracked) return
 
             plugin.server.scheduler.runTask(
@@ -280,10 +282,11 @@ class CaptureAndPlaceListener(
                 val item = inv.getItem(slot) ?: continue
                 val ids = headItemFactory.findSessionIdsInItem(item)
                 if (ids.isEmpty()) continue
-                val dropped = block.world.dropItemNaturally(
-                    block.location.clone().add(0.5, 0.5, 0.5),
-                    item.clone(),
-                )
+                val dropped =
+                    block.world.dropItemNaturally(
+                        block.location.clone().add(0.5, 0.5, 0.5),
+                        item.clone(),
+                    )
                 inv.setItem(slot, null)
                 for (id in ids) {
                     carryManager.updateLocation(
@@ -316,14 +319,15 @@ class CaptureAndPlaceListener(
 
         if (entity is ArmorStand) {
             val equip = entity.equipment
-            val slots = listOf(
-                equip.helmet to { equip.setHelmet(null) },
-                equip.chestplate to { equip.setChestplate(null) },
-                equip.leggings to { equip.setLeggings(null) },
-                equip.boots to { equip.setBoots(null) },
-                equip.itemInMainHand to { equip.setItemInMainHand(null) },
-                equip.itemInOffHand to { equip.setItemInOffHand(null) },
-            )
+            val slots =
+                listOf(
+                    equip.helmet to { equip.setHelmet(null) },
+                    equip.chestplate to { equip.setChestplate(null) },
+                    equip.leggings to { equip.setLeggings(null) },
+                    equip.boots to { equip.setBoots(null) },
+                    equip.itemInMainHand to { equip.setItemInMainHand(null) },
+                    equip.itemInOffHand to { equip.setItemInOffHand(null) },
+                )
             for ((item, clearAction) in slots) {
                 val ids = headItemFactory.findSessionIdsInItem(item)
                 if (ids.isEmpty()) continue
@@ -341,11 +345,13 @@ class CaptureAndPlaceListener(
     fun onBlockDropItem(event: BlockDropItemEvent) {
         val pos = BlockPos.from(event.block.location)
         val state = event.blockState
-        val sessionIdFromState = (state as? Skull)?.let {
-            headItemFactory.extractSessionId(it.persistentDataContainer)
-        }
-        val session = carryManager.getSessionByPlacedBlock(pos)
-            ?: sessionIdFromState?.let { carryManager.getSession(it) }
+        val sessionIdFromState =
+            (state as? Skull)?.let {
+                headItemFactory.extractSessionId(it.persistentDataContainer)
+            }
+        val session =
+            carryManager.getSessionByPlacedBlock(pos)
+                ?: sessionIdFromState?.let { carryManager.getSession(it) }
 
         if (session != null) {
             var replaced = false
@@ -425,14 +431,15 @@ class CaptureAndPlaceListener(
 
     private fun collectArmorStandSessionIds(stand: ArmorStand): Set<UUID> {
         val equip = stand.equipment
-        val items = listOf(
-            equip.helmet,
-            equip.chestplate,
-            equip.leggings,
-            equip.boots,
-            equip.itemInMainHand,
-            equip.itemInOffHand,
-        )
+        val items =
+            listOf(
+                equip.helmet,
+                equip.chestplate,
+                equip.leggings,
+                equip.boots,
+                equip.itemInMainHand,
+                equip.itemInOffHand,
+            )
         val result = linkedSetOf<UUID>()
         for (item in items) {
             result.addAll(headItemFactory.findSessionIdsInItem(item))
@@ -485,6 +492,5 @@ class CaptureAndPlaceListener(
         return headItemFactory.extractSessionId(skull.persistentDataContainer)
     }
 
-    private fun isPlayerHeadBlock(block: Block): Boolean =
-        block.type == Material.PLAYER_HEAD || block.type == Material.PLAYER_WALL_HEAD
+    private fun isPlayerHeadBlock(block: Block): Boolean = block.type == Material.PLAYER_HEAD || block.type == Material.PLAYER_WALL_HEAD
 }

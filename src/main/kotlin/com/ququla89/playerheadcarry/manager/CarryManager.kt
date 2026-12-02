@@ -21,16 +21,19 @@ import org.bukkit.entity.Entity
 import org.bukkit.entity.Item
 import org.bukkit.entity.Player
 import org.bukkit.inventory.Inventory
-import org.bukkit.inventory.ItemStack
 import org.bukkit.plugin.Plugin
 import java.util.UUID
 
 sealed interface CaptureResult {
-    data class Success(val session: CarrySession) : CaptureResult
+    data class Success(
+        val session: CarrySession,
+    ) : CaptureResult
 
     data object Ignored : CaptureResult
 
-    data class Rejected(val message: String) : CaptureResult
+    data class Rejected(
+        val message: String,
+    ) : CaptureResult
 }
 
 class CarryManager(
@@ -100,7 +103,10 @@ class CarryManager(
 
     fun isInternalTransition(victimUuid: UUID): Boolean = victimUuid in internalTransitionVictims
 
-    fun capturePlayer(carrier: Player, victim: Player): CaptureResult {
+    fun capturePlayer(
+        carrier: Player,
+        victim: Player,
+    ): CaptureResult {
         if (carrier.uniqueId == victim.uniqueId) return CaptureResult.Ignored
         if (!carrier.isSneaking) return CaptureResult.Ignored
         if (carrier.inventory.itemInMainHand.type != Material.AIR ||
@@ -126,20 +132,22 @@ class CarryManager(
 
         val sessionId = UUID.randomUUID()
         val previousMode = if (victim.gameMode == GameMode.SPECTATOR) GameMode.SURVIVAL else victim.gameMode
-        val headItem = headItemFactory.createHeadItem(
-            victimProfile = victim.playerProfile,
-            victimUuid = victim.uniqueId,
-            victimName = victim.name,
-            sessionId = sessionId,
-        )
+        val headItem =
+            headItemFactory.createHeadItem(
+                victimProfile = victim.playerProfile,
+                victimUuid = victim.uniqueId,
+                victimName = victim.name,
+                sessionId = sessionId,
+            )
 
-        val session = CarrySession(
-            sessionId = sessionId,
-            victimUuid = victim.uniqueId,
-            victimName = victim.name,
-            previousGameMode = previousMode,
-            locationState = HeadLocationState.HeldByPlayer(carrier.uniqueId),
-        )
+        val session =
+            CarrySession(
+                sessionId = sessionId,
+                victimUuid = victim.uniqueId,
+                victimName = victim.name,
+                previousGameMode = previousMode,
+                locationState = HeadLocationState.HeldByPlayer(carrier.uniqueId),
+            )
 
         registerSession(session)
         carrier.inventory.setItemInMainHand(headItem)
@@ -156,7 +164,10 @@ class CarryManager(
         return CaptureResult.Success(session)
     }
 
-    fun updateLocation(sessionId: UUID, newState: HeadLocationState) {
+    fun updateLocation(
+        sessionId: UUID,
+        newState: HeadLocationState,
+    ) {
         val session = bySessionId[sessionId] ?: return
         if (session.pendingDeath || session.pendingReleaseLocation != null) return
 
@@ -194,7 +205,10 @@ class CarryManager(
         saveSessions()
     }
 
-    fun placeHeadBlock(sessionId: UUID, block: Block): Boolean {
+    fun placeHeadBlock(
+        sessionId: UUID,
+        block: Block,
+    ): Boolean {
         val session = bySessionId[sessionId] ?: return false
         if (session.pendingDeath || session.pendingReleaseLocation != null) return false
 
@@ -244,7 +258,10 @@ class CarryManager(
         return true
     }
 
-    fun killVictim(sessionId: UUID, reason: String): Boolean {
+    fun killVictim(
+        sessionId: UUID,
+        reason: String,
+    ): Boolean {
         val session = bySessionId[sessionId] ?: return false
         if (session.pendingDeath) return true
 
@@ -270,14 +287,14 @@ class CarryManager(
     }
 
     fun forceDropFromPlayer(carrier: Player): Int {
-        val heldIds = bySessionId.values
-            .filter {
-                !it.pendingDeath &&
-                    it.pendingReleaseLocation == null &&
-                    (it.locationState as? HeadLocationState.HeldByPlayer)?.holderUuid == carrier.uniqueId
-            }
-            .map { it.sessionId }
-            .toSet()
+        val heldIds =
+            bySessionId.values
+                .filter {
+                    !it.pendingDeath &&
+                        it.pendingReleaseLocation == null &&
+                        (it.locationState as? HeadLocationState.HeldByPlayer)?.holderUuid == carrier.uniqueId
+                }.map { it.sessionId }
+                .toSet()
 
         if (heldIds.isEmpty()) return 0
 
@@ -342,7 +359,10 @@ class CarryManager(
         )
     }
 
-    fun isPlacedElsewhere(sessionId: UUID, targetPos: BlockPos): Boolean {
+    fun isPlacedElsewhere(
+        sessionId: UUID,
+        targetPos: BlockPos,
+    ): Boolean {
         val session = bySessionId[sessionId] ?: return false
         val placed = session.locationState as? HeadLocationState.PlacedBlock ?: return false
         return placed.pos != targetPos
@@ -358,17 +378,21 @@ class CarryManager(
         }
     }
 
-    fun verifyHeldItemPresence(session: CarrySession, increment: Int = 1): Boolean {
+    fun verifyHeldItemPresence(
+        session: CarrySession,
+        increment: Int = 1,
+    ): Boolean {
         if (session.pendingDeath || session.pendingReleaseLocation != null) return true
         val state = session.locationState as? HeadLocationState.HeldByPlayer ?: return true
         val holder = server.getPlayer(state.holderUuid) ?: return true
         if (!holder.isOnline || holder.isDead) return true
 
-        val present = headItemFactory.containsSessionInInventory(
-            holder.inventory,
-            holder.itemOnCursor,
-            session.sessionId,
-        )
+        val present =
+            headItemFactory.containsSessionInInventory(
+                holder.inventory,
+                holder.itemOnCursor,
+                session.sessionId,
+            )
         if (present) {
             session.missingInventoryTicks = 0
             return true
@@ -482,11 +506,12 @@ class CarryManager(
             }
             is HeadLocationState.InContainer -> {
                 val world = server.getWorld(state.pos.worldUuid) ?: return null
-                val anchor = cameraAnchorManager.ensureAnchor(
-                    state.pos.toCenterLocation(world),
-                    session.sessionId,
-                    session.cameraAnchorUuid,
-                )
+                val anchor =
+                    cameraAnchorManager.ensureAnchor(
+                        state.pos.toCenterLocation(world),
+                        session.sessionId,
+                        session.cameraAnchorUuid,
+                    )
                 session.cameraAnchorUuid = anchor?.uniqueId
                 anchor
             }
@@ -506,22 +531,24 @@ class CarryManager(
                     itemEntity
                 } else {
                     val world = server.getWorld(state.lastPos.worldUuid) ?: return null
-                    val anchor = cameraAnchorManager.ensureAnchor(
-                        state.lastPos.toCenterLocation(world),
-                        session.sessionId,
-                        session.cameraAnchorUuid,
-                    )
+                    val anchor =
+                        cameraAnchorManager.ensureAnchor(
+                            state.lastPos.toCenterLocation(world),
+                            session.sessionId,
+                            session.cameraAnchorUuid,
+                        )
                     session.cameraAnchorUuid = anchor?.uniqueId
                     anchor
                 }
             }
             is HeadLocationState.PlacedBlock -> {
                 val world = server.getWorld(state.pos.worldUuid) ?: return null
-                val anchor = cameraAnchorManager.ensureAnchor(
-                    state.pos.toHeadCameraLocation(world, state.yaw),
-                    session.sessionId,
-                    session.cameraAnchorUuid,
-                )
+                val anchor =
+                    cameraAnchorManager.ensureAnchor(
+                        state.pos.toHeadCameraLocation(world, state.yaw),
+                        session.sessionId,
+                        session.cameraAnchorUuid,
+                    )
                 session.cameraAnchorUuid = anchor?.uniqueId
                 anchor
             }
@@ -562,7 +589,10 @@ class CarryManager(
         }
     }
 
-    private inline fun internalTransition(victimUuid: UUID, block: () -> Unit) {
+    private inline fun internalTransition(
+        victimUuid: UUID,
+        block: () -> Unit,
+    ) {
         internalTransitionVictims.add(victimUuid)
         try {
             block()

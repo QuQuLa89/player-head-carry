@@ -11,7 +11,9 @@ import org.bukkit.plugin.Plugin
 import java.io.File
 import java.util.UUID
 
-class SessionStore(private val plugin: Plugin) {
+class SessionStore(
+    private val plugin: Plugin,
+) {
     private val file: File = File(plugin.dataFolder, "sessions.yml")
 
     fun save(sessions: Collection<CarrySession>) {
@@ -44,17 +46,20 @@ class SessionStore(private val plugin: Plugin) {
         for (key in root.getKeys(false)) {
             val sec = root.getConfigurationSection(key) ?: continue
             val sessionId = runCatching { UUID.fromString(key) }.getOrNull() ?: continue
-            val victimUuid = sec.getString("victim-uuid")?.let { runCatching { UUID.fromString(it) }.getOrNull() }
-                ?: continue
+            val victimUuid =
+                sec.getString("victim-uuid")?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+                    ?: continue
             val victimName = sec.getString("victim-name") ?: "Unknown"
-            val prevMode = sec.getString("previous-gamemode")?.let {
-                runCatching { GameMode.valueOf(it) }.getOrNull()
-            } ?: GameMode.SURVIVAL
+            val prevMode =
+                sec.getString("previous-gamemode")?.let {
+                    runCatching { GameMode.valueOf(it) }.getOrNull()
+                } ?: GameMode.SURVIVAL
             val pendingDeath = sec.getBoolean("pending-death", false)
             val pendingDeathReason = sec.getString("pending-death-reason")
             val pendingRelease = sec.getConfigurationSection("pending-release")?.let { readStoredLocation(it) }
-            val state = sec.getConfigurationSection("state")?.let { readState(it) }
-                ?: HeadLocationState.PendingResolution
+            val state =
+                sec.getConfigurationSection("state")?.let { readState(it) }
+                    ?: HeadLocationState.PendingResolution
 
             loaded.add(
                 CarrySession(
@@ -73,7 +78,10 @@ class SessionStore(private val plugin: Plugin) {
         return loaded
     }
 
-    private fun writeState(sec: ConfigurationSection, state: HeadLocationState) {
+    private fun writeState(
+        sec: ConfigurationSection,
+        state: HeadLocationState,
+    ) {
         when (state) {
             is HeadLocationState.HeldByPlayer -> {
                 sec.set("type", "HELD_BY_PLAYER")
@@ -139,7 +147,10 @@ class SessionStore(private val plugin: Plugin) {
         }
     }
 
-    private fun writeBlockPos(sec: ConfigurationSection, pos: BlockPos) {
+    private fun writeBlockPos(
+        sec: ConfigurationSection,
+        pos: BlockPos,
+    ) {
         sec.set("world-uuid", pos.worldUuid.toString())
         sec.set("x", pos.x)
         sec.set("y", pos.y)
@@ -156,7 +167,10 @@ class SessionStore(private val plugin: Plugin) {
         )
     }
 
-    private fun writeStoredLocation(sec: ConfigurationSection, loc: StoredLocation) {
+    private fun writeStoredLocation(
+        sec: ConfigurationSection,
+        loc: StoredLocation,
+    ) {
         sec.set("world-uuid", loc.worldUuid.toString())
         sec.set("x", loc.x)
         sec.set("y", loc.y)
@@ -177,6 +191,5 @@ class SessionStore(private val plugin: Plugin) {
         )
     }
 
-    private fun parseUuid(raw: String?): UUID? =
-        raw?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+    private fun parseUuid(raw: String?): UUID? = raw?.let { runCatching { UUID.fromString(it) }.getOrNull() }
 }

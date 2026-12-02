@@ -22,14 +22,15 @@ class PlayerHeadCarryPlugin : JavaPlugin() {
         val cameraAnchorManager = CameraAnchorManager(this)
         val sessionStore = SessionStore(this)
 
-        carryManager = CarryManager(
-            plugin = this,
-            server = server,
-            headItemFactory = headItemFactory,
-            chunkTicketManager = chunkTicketManager,
-            cameraAnchorManager = cameraAnchorManager,
-            sessionStore = sessionStore,
-        )
+        carryManager =
+            CarryManager(
+                plugin = this,
+                server = server,
+                headItemFactory = headItemFactory,
+                chunkTicketManager = chunkTicketManager,
+                cameraAnchorManager = cameraAnchorManager,
+                sessionStore = sessionStore,
+            )
         carryManager.loadPersistedSessions()
 
         val pm = server.pluginManager

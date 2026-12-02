@@ -5,12 +5,19 @@ import org.bukkit.World
 import org.bukkit.plugin.Plugin
 import java.util.UUID
 
-class ChunkTicketManager(private val plugin: Plugin) {
+class ChunkTicketManager(
+    private val plugin: Plugin,
+) {
     private val sessionToChunk = mutableMapOf<UUID, ChunkKey>()
     private val chunkToSessions = mutableMapOf<ChunkKey, MutableSet<UUID>>()
     private val worlds = mutableMapOf<UUID, World>()
 
-    fun pin(sessionId: UUID, world: World, chunkX: Int, chunkZ: Int) {
+    fun pin(
+        sessionId: UUID,
+        world: World,
+        chunkX: Int,
+        chunkZ: Int,
+    ) {
         val targetKey = ChunkKey(world.uid, chunkX, chunkZ)
         val currentKey = sessionToChunk[sessionId]
         if (currentKey == targetKey) {
