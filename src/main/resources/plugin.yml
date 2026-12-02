@@ -1,0 +1,22 @@
+name: PlayerHeadCarry
+version: "${version}"
+main: com.ququla89.playerheadcarry.PlayerHeadCarryPlugin
+api-version: "26.3"
+authors: [QuQuLa89]
+description: プレイヤーをスニーク+右クリックで頭ブロック化して持ち運び・設置・再スポーンできるプラグイン
+
+commands:
+  phc:
+    aliases: ["playerheadcarry"]
+    description: PlayerHeadCarry の状態確認および強制解放コマンド
+    usage: /phc <status|release <player>>
+
+permissions:
+  playerheadcarry.use:
+    description: プレイヤーを頭ブロック化して持ち運ぶ基本利用権限
+    default: true
+  playerheadcarry.admin:
+    description: 持ち運び状態の閲覧および強制解放の管理権限
+    default: op
+    children:
+      playerheadcarry.use: true

@@ -1,0 +1,520 @@
+package com.ququla89.playerheadcarry.manager
+
+import com.ququla89.playerheadcarry.item.HeadItemFactory
+import com.ququla89.playerheadcarry.model.BlockPos
+import com.ququla89.playerheadcarry.model.CarrySession
+import com.ququla89.playerheadcarry.model.HeadLocationState
+import com.ququla89.playerheadcarry.model.StoredLocation
+import com.ququla89.playerheadcarry.storage.SessionStore
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.format.NamedTextColor
+import org.bukkit.GameMode
+import org.bukkit.Location
+import org.bukkit.Material
+import org.bukkit.Server
+import org.bukkit.block.Block
+import org.bukkit.block.BlockState
+import org.bukkit.block.DoubleChest
+import org.bukkit.block.Skull
+import org.bukkit.entity.Entity
+import org.bukkit.entity.Item
+import org.bukkit.entity.Player
+import org.bukkit.inventory.Inventory
+import org.bukkit.inventory.ItemStack
+import org.bukkit.plugin.Plugin
+import java.util.UUID
+
+sealed interface CaptureResult {
+    data class Success(val session: CarrySession) : CaptureResult
+
+    data object Ignored : CaptureResult
+
+    data class Rejected(val message: String) : CaptureResult
+}
+
+class CarryManager(
+    private val plugin: Plugin,
+    private val server: Server,
+    private val headItemFactory: HeadItemFactory,
+    private val chunkTicketManager: ChunkTicketManager,
+    private val cameraAnchorManager: CameraAnchorManager,
+    private val sessionStore: SessionStore,
+    private val scheduleLater: (Long, Runnable) -> Unit = { delay, task ->
+        plugin.server.scheduler.runTaskLater(plugin, task, delay)
+    },
+) {
+    private val bySessionId = linkedMapOf<UUID, CarrySession>()
+    private val byVictimUuid = linkedMapOf<UUID, CarrySession>()
+    private val byPlacedBlock = linkedMapOf<BlockPos, CarrySession>()
+    private val internalTransitionVictims = mutableSetOf<UUID>()
+
+    fun loadPersistedSessions() {
+        cameraAnchorManager.cleanupOrphanAnchors(server.worlds)
+        for (session in sessionStore.load()) {
+            registerSession(session)
+            val state = session.locationState
+            if (state is HeadLocationState.Dropped) {
+                val world = server.getWorld(state.lastPos.worldUuid)
+                if (world != null) {
+                    chunkTicketManager.pin(
+                        session.sessionId,
+                        world,
+                        state.lastPos.x shr 4,
+                        state.lastPos.z shr 4,
+                    )
+                }
+            }
+        }
+    }
+
+    fun allSessions(): Collection<CarrySession> = bySessionId.values.toList()
+
+    fun getSession(sessionId: UUID): CarrySession? = bySessionId[sessionId]
+
+    fun getSessionByVictim(victimUuid: UUID): CarrySession? = byVictimUuid[victimUuid]
+
+    fun getSessionByPlacedBlock(pos: BlockPos): CarrySession? = byPlacedBlock[pos]
+
+    fun isVictimLocked(victimUuid: UUID): Boolean {
+        val session = byVictimUuid[victimUuid] ?: return false
+        return !session.pendingDeath && session.pendingReleaseLocation == null
+    }
+
+    fun isInternalTransition(victimUuid: UUID): Boolean = victimUuid in internalTransitionVictims
+
+    fun capturePlayer(carrier: Player, victim: Player): CaptureResult {
+        if (carrier.uniqueId == victim.uniqueId) return CaptureResult.Ignored
+        if (!carrier.isSneaking) return CaptureResult.Ignored
+        if (carrier.inventory.itemInMainHand.type != Material.AIR ||
+            carrier.inventory.itemInOffHand.type != Material.AIR
+        ) {
+            return CaptureResult.Ignored
+        }
+        if (!carrier.hasPermission("playerheadcarry.use")) {
+            return CaptureResult.Rejected("この操作を行う権限がありません。")
+        }
+        if (victim.hasMetadata("NPC")) return CaptureResult.Ignored
+        if (victim.isDead) return CaptureResult.Ignored
+        if (byVictimUuid.containsKey(victim.uniqueId)) {
+            return CaptureResult.Rejected("${victim.name} はすでに持ち運ばれています。")
+        }
+
+        val sessionId = UUID.randomUUID()
+        val previousMode = if (victim.gameMode == GameMode.SPECTATOR) GameMode.SURVIVAL else victim.gameMode
+        val headItem = headItemFactory.createHeadItem(
+            victimProfile = victim.playerProfile,
+            victimUuid = victim.uniqueId,
+            victimName = victim.name,
+            sessionId = sessionId,
+        )
+
+        val session = CarrySession(
+            sessionId = sessionId,
+            victimUuid = victim.uniqueId,
+            victimName = victim.name,
+            previousGameMode = previousMode,
+            locationState = HeadLocationState.HeldByPlayer(carrier.uniqueId),
+        )
+
+        registerSession(session)
+        carrier.inventory.setItemInMainHand(headItem)
+        syncSpectatorView(session)
+        saveSessions()
+
+        carrier.sendMessage(
+            Component.text("${victim.name} を頭ブロック化して持ち運びました。", NamedTextColor.GOLD),
+        )
+        victim.sendMessage(
+            Component.text("${carrier.name} に頭ブロック化されました。解放されるまで視点が固定されます。", NamedTextColor.YELLOW),
+        )
+        return CaptureResult.Success(session)
+    }
+
+    fun updateLocation(sessionId: UUID, newState: HeadLocationState) {
+        val session = bySessionId[sessionId] ?: return
+        if (session.pendingDeath || session.pendingReleaseLocation != null) return
+
+        val oldState = session.locationState
+        if (oldState is HeadLocationState.PlacedBlock && oldState != newState) {
+            byPlacedBlock.remove(oldState.pos)
+        }
+        if (oldState is HeadLocationState.Dropped && newState !is HeadLocationState.Dropped) {
+            chunkTicketManager.unpin(sessionId)
+        }
+
+        val needsAnchor = newState is HeadLocationState.InContainer || newState is HeadLocationState.PlacedBlock
+        if (!needsAnchor && session.cameraAnchorUuid != null) {
+            cameraAnchorManager.removeAnchor(session.cameraAnchorUuid)
+            session.cameraAnchorUuid = null
+        }
+
+        session.locationState = newState
+        if (newState is HeadLocationState.PlacedBlock) {
+            byPlacedBlock[newState.pos] = session
+        } else if (newState is HeadLocationState.Dropped) {
+            val world = server.getWorld(newState.lastPos.worldUuid)
+            if (world != null) {
+                chunkTicketManager.pin(
+                    sessionId,
+                    world,
+                    newState.lastPos.x shr 4,
+                    newState.lastPos.z shr 4,
+                )
+            }
+        }
+
+        syncSpectatorView(session)
+        saveSessions()
+    }
+
+    fun placeHeadBlock(sessionId: UUID, block: Block): Boolean {
+        val session = bySessionId[sessionId] ?: return false
+        if (session.pendingDeath || session.pendingReleaseLocation != null) return false
+
+        val state = block.state
+        if (state is Skull) {
+            headItemFactory.writeSessionToPdc(state.persistentDataContainer, session.sessionId, session.victimUuid)
+            state.update(true, false)
+        }
+
+        val pos = BlockPos.from(block.location)
+        val yaw = HeadOrientation.yawFromBlock(block)
+        updateLocation(sessionId, HeadLocationState.PlacedBlock(pos, yaw))
+        return true
+    }
+
+    fun releasePlayer(
+        sessionId: UUID,
+        releaseLocation: Location,
+        removePlacedBlock: Boolean = false,
+        notifyReason: String? = null,
+    ): Boolean {
+        val session = bySessionId[sessionId] ?: return false
+
+        val currentState = session.locationState
+        if (removePlacedBlock && currentState is HeadLocationState.PlacedBlock) {
+            val world = server.getWorld(currentState.pos.worldUuid)
+            val block = world?.getBlockAt(currentState.pos.x, currentState.pos.y, currentState.pos.z)
+            if (block != null && (block.type == Material.PLAYER_HEAD || block.type == Material.PLAYER_WALL_HEAD)) {
+                block.type = Material.AIR
+            }
+            byPlacedBlock.remove(currentState.pos)
+        }
+
+        chunkTicketManager.unpin(sessionId)
+        cameraAnchorManager.removeAnchor(session.cameraAnchorUuid)
+        session.cameraAnchorUuid = null
+
+        val victim = server.getPlayer(session.victimUuid)
+        if (victim != null) {
+            applyReleaseToOnlinePlayer(victim, session, releaseLocation, notifyReason)
+            unregisterSession(session)
+        } else {
+            session.locationState = HeadLocationState.PendingResolution
+            session.pendingReleaseLocation = StoredLocation.from(releaseLocation)
+        }
+        saveSessions()
+        return true
+    }
+
+    fun killVictim(sessionId: UUID, reason: String): Boolean {
+        val session = bySessionId[sessionId] ?: return false
+        if (session.pendingDeath) return true
+
+        val currentState = session.locationState
+        if (currentState is HeadLocationState.PlacedBlock) {
+            byPlacedBlock.remove(currentState.pos)
+        }
+        chunkTicketManager.unpin(sessionId)
+        cameraAnchorManager.removeAnchor(session.cameraAnchorUuid)
+        session.cameraAnchorUuid = null
+
+        val victim = server.getPlayer(session.victimUuid)
+        if (victim != null) {
+            applyDeathToOnlinePlayer(victim, session, reason)
+            unregisterSession(session)
+        } else {
+            session.locationState = HeadLocationState.PendingResolution
+            session.pendingDeath = true
+            session.pendingDeathReason = reason
+        }
+        saveSessions()
+        return true
+    }
+
+    fun forceDropFromPlayer(carrier: Player): Int {
+        val heldIds = bySessionId.values
+            .filter {
+                !it.pendingDeath &&
+                    it.pendingReleaseLocation == null &&
+                    (it.locationState as? HeadLocationState.HeldByPlayer)?.holderUuid == carrier.uniqueId
+            }
+            .map { it.sessionId }
+            .toSet()
+
+        if (heldIds.isEmpty()) return 0
+
+        val extracted = headItemFactory.extractAndRemoveHeadsFromInventory(carrier.inventory, heldIds)
+        var droppedCount = 0
+        for ((sessionId, headItem) in extracted) {
+            val droppedEntity = carrier.world.dropItemNaturally(carrier.location, headItem)
+            updateLocation(
+                sessionId,
+                HeadLocationState.Dropped(droppedEntity.uniqueId, BlockPos.from(droppedEntity.location)),
+            )
+            droppedCount++
+        }
+
+        // 万一インベントリ内で見つけられなかった残余セッションもフォールバックで頭再生成してドロップ
+        val droppedIds = extracted.map { it.first }.toSet()
+        for (missingId in heldIds - droppedIds) {
+            val session = bySessionId[missingId] ?: continue
+            val replacement = headItemFactory.createReplacementHead(session, server)
+            val droppedEntity = carrier.world.dropItemNaturally(carrier.location, replacement)
+            updateLocation(
+                missingId,
+                HeadLocationState.Dropped(droppedEntity.uniqueId, BlockPos.from(droppedEntity.location)),
+            )
+            droppedCount++
+        }
+        return droppedCount
+    }
+
+    fun handlePlayerJoin(player: Player) {
+        val session = byVictimUuid[player.uniqueId] ?: return
+        session.victimName = player.name
+        scheduleLater(
+            1L,
+            Runnable {
+                if (!player.isOnline) return@Runnable
+                val current = bySessionId[session.sessionId] ?: return@Runnable
+                when {
+                    current.pendingDeath -> {
+                        val reason = current.pendingDeathReason ?: "持ち運び中の頭が消滅しました。"
+                        applyDeathToOnlinePlayer(player, current, reason)
+                        unregisterSession(current)
+                        saveSessions()
+                    }
+                    current.pendingReleaseLocation != null -> {
+                        val stored = current.pendingReleaseLocation!!
+                        val world = server.getWorld(stored.worldUuid) ?: player.world
+                        applyReleaseToOnlinePlayer(
+                            player,
+                            current,
+                            stored.toLocation(world),
+                            "頭ブロックから解放されました。",
+                        )
+                        unregisterSession(current)
+                        saveSessions()
+                    }
+                    else -> {
+                        syncSpectatorView(current)
+                    }
+                }
+            },
+        )
+    }
+
+    fun tickSync() {
+        for (session in bySessionId.values.toList()) {
+            if (session.pendingDeath || session.pendingReleaseLocation != null) continue
+            val state = session.locationState
+            if (state is HeadLocationState.Dropped) {
+                val itemEntity = server.getEntity(state.itemEntityUuid) as? Item
+                if (itemEntity != null && itemEntity.isValid && !itemEntity.isDead) {
+                    val newPos = BlockPos.from(itemEntity.location)
+                    if (newPos != state.lastPos) {
+                        session.locationState = HeadLocationState.Dropped(state.itemEntityUuid, newPos)
+                    }
+                    chunkTicketManager.pin(
+                        session.sessionId,
+                        itemEntity.world,
+                        itemEntity.location.blockX shr 4,
+                        itemEntity.location.blockZ shr 4,
+                    )
+                }
+            }
+            syncSpectatorView(session)
+        }
+    }
+
+    fun syncSpectatorView(session: CarrySession) {
+        if (session.pendingDeath || session.pendingReleaseLocation != null) return
+        val victim = server.getPlayer(session.victimUuid) ?: return
+        if (!victim.isOnline || victim.isDead) return
+
+        val target = resolveTargetEntity(session) ?: return
+        if (!target.isValid || target.isDead) return
+
+        if (victim.gameMode != GameMode.SPECTATOR) {
+            internalTransition(victim.uniqueId) {
+                victim.gameMode = GameMode.SPECTATOR
+            }
+        }
+
+        val sameWorld = victim.world.uid == target.world.uid
+        val farAway = !sameWorld || victim.location.distanceSquared(target.location) > 1024.0
+        if (farAway) {
+            internalTransition(victim.uniqueId) {
+                victim.spectatorTarget = null
+                victim.teleport(target.location)
+            }
+        }
+
+        if (victim.spectatorTarget?.uniqueId != target.uniqueId) {
+            internalTransition(victim.uniqueId) {
+                victim.spectatorTarget = target
+            }
+        }
+    }
+
+    fun resolveLocationStateFromInventory(inventory: Inventory): HeadLocationState? {
+        val holder = inventory.holder
+        return when (holder) {
+            is Player -> HeadLocationState.HeldByPlayer(holder.uniqueId)
+            is BlockState -> HeadLocationState.InContainer(BlockPos.from(holder.block.location))
+            is DoubleChest -> HeadLocationState.InContainer(BlockPos.from(holder.location))
+            is Entity -> HeadLocationState.InEntityInventory(holder.uniqueId)
+            else -> inventory.location?.let { HeadLocationState.InContainer(BlockPos.from(it)) }
+        }
+    }
+
+    fun syncInventorySessionLocations(inventory: Inventory) {
+        val state = resolveLocationStateFromInventory(inventory) ?: return
+        for (slot in 0 until inventory.size) {
+            val item = inventory.getItem(slot) ?: continue
+            for (sessionId in headItemFactory.findSessionIdsInItem(item)) {
+                val session = bySessionId[sessionId] ?: continue
+                if (session.locationState != state) {
+                    updateLocation(sessionId, state)
+                }
+            }
+        }
+    }
+
+    fun shutdown() {
+        for (session in bySessionId.values) {
+            cameraAnchorManager.removeAnchor(session.cameraAnchorUuid)
+            session.cameraAnchorUuid = null
+        }
+        chunkTicketManager.unpinAll()
+        saveSessions()
+    }
+
+    fun saveSessions() {
+        sessionStore.save(bySessionId.values)
+    }
+
+    private fun resolveTargetEntity(session: CarrySession): Entity? {
+        return when (val state = session.locationState) {
+            is HeadLocationState.HeldByPlayer -> {
+                server.getPlayer(state.holderUuid)
+            }
+            is HeadLocationState.InContainer -> {
+                val world = server.getWorld(state.pos.worldUuid) ?: return null
+                val anchor = cameraAnchorManager.ensureAnchor(
+                    state.pos.toCenterLocation(world),
+                    session.sessionId,
+                    session.cameraAnchorUuid,
+                )
+                session.cameraAnchorUuid = anchor?.uniqueId
+                anchor
+            }
+            is HeadLocationState.InEntityInventory -> {
+                server.getEntity(state.entityUuid)
+            }
+            is HeadLocationState.InItemFrame -> {
+                server.getEntity(state.frameUuid)
+            }
+            is HeadLocationState.Dropped -> {
+                val itemEntity = server.getEntity(state.itemEntityUuid)
+                if (itemEntity is Item && itemEntity.isValid && !itemEntity.isDead) {
+                    if (session.cameraAnchorUuid != null) {
+                        cameraAnchorManager.removeAnchor(session.cameraAnchorUuid)
+                        session.cameraAnchorUuid = null
+                    }
+                    itemEntity
+                } else {
+                    val world = server.getWorld(state.lastPos.worldUuid) ?: return null
+                    val anchor = cameraAnchorManager.ensureAnchor(
+                        state.lastPos.toCenterLocation(world),
+                        session.sessionId,
+                        session.cameraAnchorUuid,
+                    )
+                    session.cameraAnchorUuid = anchor?.uniqueId
+                    anchor
+                }
+            }
+            is HeadLocationState.PlacedBlock -> {
+                val world = server.getWorld(state.pos.worldUuid) ?: return null
+                val anchor = cameraAnchorManager.ensureAnchor(
+                    state.pos.toHeadCameraLocation(world, state.yaw),
+                    session.sessionId,
+                    session.cameraAnchorUuid,
+                )
+                session.cameraAnchorUuid = anchor?.uniqueId
+                anchor
+            }
+            is HeadLocationState.PendingResolution -> null
+        }
+    }
+
+    private fun applyReleaseToOnlinePlayer(
+        victim: Player,
+        session: CarrySession,
+        releaseLocation: Location,
+        notifyReason: String?,
+    ) {
+        internalTransition(victim.uniqueId) {
+            if (victim.spectatorTarget != null) {
+                victim.spectatorTarget = null
+            }
+            victim.gameMode = session.previousGameMode
+            victim.teleport(releaseLocation)
+        }
+        val msg = notifyReason ?: "頭ブロックから解放されました。"
+        victim.sendMessage(Component.text(msg, NamedTextColor.GREEN))
+    }
+
+    private fun applyDeathToOnlinePlayer(
+        victim: Player,
+        session: CarrySession,
+        reason: String,
+    ) {
+        victim.sendMessage(Component.text(reason, NamedTextColor.RED))
+        internalTransition(victim.uniqueId) {
+            if (victim.spectatorTarget != null) {
+                victim.spectatorTarget = null
+            }
+            victim.gameMode = session.previousGameMode
+            victim.health = 0.0
+        }
+    }
+
+    private inline fun internalTransition(victimUuid: UUID, block: () -> Unit) {
+        internalTransitionVictims.add(victimUuid)
+        try {
+            block()
+        } finally {
+            internalTransitionVictims.remove(victimUuid)
+        }
+    }
+
+    private fun registerSession(session: CarrySession) {
+        bySessionId[session.sessionId] = session
+        byVictimUuid[session.victimUuid] = session
+        val state = session.locationState
+        if (state is HeadLocationState.PlacedBlock) {
+            byPlacedBlock[state.pos] = session
+        }
+    }
+
+    private fun unregisterSession(session: CarrySession) {
+        bySessionId.remove(session.sessionId)
+        byVictimUuid.remove(session.victimUuid)
+        val state = session.locationState
+        if (state is HeadLocationState.PlacedBlock) {
+            byPlacedBlock.remove(state.pos)
+        }
+    }
+}

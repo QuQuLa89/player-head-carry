@@ -1,0 +1,20 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.iml
+
+# Secrets & Local Env
+.env
+.env.*
+!.env.example
+
+# Gradle / Java / Kotlin
+.gradle/
+build/
+out/
+run/
+logs/
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
