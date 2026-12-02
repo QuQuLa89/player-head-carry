@@ -8,8 +8,10 @@ import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
 import org.bukkit.event.player.PlayerChangedWorldEvent
 import org.bukkit.event.player.PlayerTeleportEvent
+import org.bukkit.plugin.Plugin
 
 class SpectatorLockListener(
+    private val plugin: Plugin,
     private val carryManager: CarryManager,
 ) : Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -41,7 +43,16 @@ class SpectatorLockListener(
 
     @EventHandler(priority = EventPriority.MONITOR)
     fun onChangedWorld(event: PlayerChangedWorldEvent) {
-        val session = carryManager.getSessionByVictim(event.player.uniqueId) ?: return
-        carryManager.syncSpectatorView(session)
+        val session = carryManager.getSessionByVictim(event.player.uniqueId)
+        if (session != null) {
+            carryManager.syncSpectatorView(session)
+        }
+        val holderUuid = event.player.uniqueId
+        plugin.server.scheduler.runTask(
+            plugin,
+            Runnable {
+                carryManager.syncSessionsHeldBy(holderUuid)
+            },
+        )
     }
 }

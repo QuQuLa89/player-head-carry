@@ -2,19 +2,28 @@ package com.ququla89.playerheadcarry.manager
 
 import com.destroystokyo.paper.profile.PlayerProfile
 import com.ququla89.playerheadcarry.item.HeadItemFactory
+import com.ququla89.playerheadcarry.listener.CaptureAndPlaceListener
 import com.ququla89.playerheadcarry.listener.InventoryTrackListener
+import com.ququla89.playerheadcarry.model.BlockPos
 import com.ququla89.playerheadcarry.model.HeadLocationState
 import com.ququla89.playerheadcarry.storage.SessionStore
+import io.papermc.paper.event.player.PlayerPickBlockEvent
 import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.Server
 import org.bukkit.World
+import org.bukkit.block.Block
+import org.bukkit.entity.Allay
 import org.bukkit.entity.Item
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryDragEvent
+import org.bukkit.event.inventory.PrepareItemCraftEvent
+import org.bukkit.event.player.PlayerInteractEntityEvent
+import org.bukkit.inventory.CraftingInventory
+import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryView
 import org.bukkit.inventory.ItemStack
@@ -44,6 +53,12 @@ class CarryManagerTest {
         val cameraAnchorManager: CameraAnchorManager,
         val sessionStore: SessionStore,
         val carryManager: CarryManager,
+        val soundCounter: SoundCounter,
+    )
+
+    private class SoundCounter(
+        var captureCalls: Int = 0,
+        var releaseCalls: Int = 0,
     )
 
     private fun <T> eqNonNull(value: T): T {
@@ -79,6 +94,7 @@ class CarryManagerTest {
         val chunkTicketManager = ChunkTicketManager(plugin)
         val cameraAnchorManager = mock(CameraAnchorManager::class.java)
         val sessionStore = mock(SessionStore::class.java)
+        val soundCounter = SoundCounter()
 
         val carryManager = CarryManager(
             plugin = plugin,
@@ -88,6 +104,8 @@ class CarryManagerTest {
             cameraAnchorManager = cameraAnchorManager,
             sessionStore = sessionStore,
             scheduleLater = { _, task -> task.run() },
+            onCaptureSound = { _, _ -> soundCounter.captureCalls++ },
+            onReleaseSound = { _, _ -> soundCounter.releaseCalls++ },
         )
         return Harness(
             plugin = plugin,
@@ -98,6 +116,7 @@ class CarryManagerTest {
             cameraAnchorManager = cameraAnchorManager,
             sessionStore = sessionStore,
             carryManager = carryManager,
+            soundCounter = soundCounter,
         )
     }
 
@@ -361,5 +380,147 @@ class CarryManagerTest {
         verify(victim2).gameMode = GameMode.ADVENTURE
         verify(victim2).teleport(releaseLoc)
         assertNull(h.carryManager.getSession(s2.sessionId))
+    }
+
+    @Test
+    fun `blockPos camera location sits one block above placed head while container stays centered`() {
+        val h = createHarness()
+        val pos = BlockPos(h.world.uid, 10, 64, -5)
+
+        val headCam = pos.toHeadCameraLocation(h.world, 90f)
+        assertEquals(10.5, headCam.x)
+        assertEquals(65.35, headCam.y)
+        assertEquals(-4.5, headCam.z)
+        assertEquals(90f, headCam.yaw)
+
+        val containerCam = pos.toCenterLocation(h.world)
+        assertEquals(10.5, containerCam.x)
+        assertEquals(64.5, containerCam.y)
+        assertEquals(-4.5, containerCam.z)
+    }
+
+    @Test
+    fun `capture leaves vehicle wakes sleeping victim and plays capture and release sounds`() {
+        val h = createHarness()
+        val carrierId = UUID.randomUUID()
+        val victimId = UUID.randomUUID()
+        val carrier = mockPlayer(carrierId, "Carrier", h.world)
+        val victim = mockPlayer(victimId, "Victim", h.world)
+        `when`(victim.isInsideVehicle).thenReturn(true)
+        `when`(victim.isSleeping).thenReturn(true)
+        `when`(h.server.getPlayer(carrierId)).thenReturn(carrier)
+        `when`(h.server.getPlayer(victimId)).thenReturn(victim)
+
+        val headItem = mock(ItemStack::class.java)
+        val profile = victim.playerProfile
+        `when`(
+            h.headItemFactory.createHeadItem(eqNonNull(profile), eqNonNull(victimId), eqNonNull("Victim"), anyUuid()),
+        ).thenReturn(headItem)
+
+        val result = h.carryManager.capturePlayer(carrier, victim) as CaptureResult.Success
+        verify(victim).leaveVehicle()
+        verify(victim).wakeup(false)
+        assertEquals(1, h.soundCounter.captureCalls)
+        assertEquals(0, h.soundCounter.releaseCalls)
+
+        val releaseLoc = Location(h.world, 12.5, 64.0, 12.5)
+        h.carryManager.releasePlayer(result.session.sessionId, releaseLoc)
+        assertEquals(1, h.soundCounter.releaseCalls)
+    }
+
+    @Test
+    fun `verifyHeldItemPresence kills victim after two consecutive missing checks and resets when present`() {
+        val h = createHarness()
+        val carrierId = UUID.randomUUID()
+        val victimId = UUID.randomUUID()
+        val carrier = mockPlayer(carrierId, "Carrier", h.world)
+        val victim = mockPlayer(victimId, "Victim", h.world)
+        `when`(h.server.getPlayer(carrierId)).thenReturn(carrier)
+        `when`(h.server.getPlayer(victimId)).thenReturn(victim)
+
+        val headItem = mock(ItemStack::class.java)
+        val profile = victim.playerProfile
+        `when`(
+            h.headItemFactory.createHeadItem(eqNonNull(profile), eqNonNull(victimId), eqNonNull("Victim"), anyUuid()),
+        ).thenReturn(headItem)
+
+        val session = (h.carryManager.capturePlayer(carrier, victim) as CaptureResult.Success).session
+        val carrierInv = carrier.inventory
+
+        // 1回目: 不在だがまだ死亡しない
+        `when`(h.headItemFactory.containsSessionInInventory(carrierInv, null, session.sessionId)).thenReturn(false)
+        assertTrue(h.carryManager.verifyHeldItemPresence(session, 1))
+        assertEquals(1, session.missingInventoryTicks)
+        verify(victim, never()).health = 0.0
+
+        // 見つかったらリセットされる
+        `when`(h.headItemFactory.containsSessionInInventory(carrierInv, null, session.sessionId)).thenReturn(true)
+        assertTrue(h.carryManager.verifyHeldItemPresence(session, 1))
+        assertEquals(0, session.missingInventoryTicks)
+
+        // 2回連続不在で死亡扱いになる
+        `when`(h.headItemFactory.containsSessionInInventory(carrierInv, null, session.sessionId)).thenReturn(false)
+        assertTrue(h.carryManager.verifyHeldItemPresence(session, 1))
+        val aliveAfterSecond = h.carryManager.verifyHeldItemPresence(session, 1)
+        assertTrue(!aliveAfterSecond)
+        verify(victim).health = 0.0
+        assertNull(h.carryManager.getSession(session.sessionId))
+    }
+
+    @Test
+    fun `allay interaction is cancelled when holding tracked head`() {
+        val h = createHarness()
+        val listener = CaptureAndPlaceListener(h.plugin, h.carryManager, h.headItemFactory)
+        val player = mockPlayer(UUID.randomUUID(), "Carrier", h.world)
+        val mainHand = player.inventory.itemInMainHand
+        `when`(h.headItemFactory.findSessionIdsInItem(mainHand)).thenReturn(setOf(UUID.randomUUID()))
+
+        val allay = mock(Allay::class.java)
+        val event = mock(PlayerInteractEntityEvent::class.java)
+        `when`(event.hand).thenReturn(EquipmentSlot.HAND)
+        `when`(event.rightClicked).thenReturn(allay)
+        `when`(event.player).thenReturn(player)
+
+        listener.onInteractEntity(event)
+        verify(event).isCancelled = true
+    }
+
+    @Test
+    fun `crafting and pick block with tracked head are blocked`() {
+        val h = createHarness()
+        val listener = InventoryTrackListener(h.plugin, h.carryManager, h.headItemFactory)
+        val trackedId = UUID.randomUUID()
+
+        val headItem = mock(ItemStack::class.java)
+        `when`(h.headItemFactory.extractSessionId(headItem)).thenReturn(trackedId)
+
+        val craftInv = mock(CraftingInventory::class.java)
+        `when`(craftInv.matrix).thenReturn(arrayOf(headItem, null))
+        val craftEvent = mock(PrepareItemCraftEvent::class.java)
+        `when`(craftEvent.inventory).thenReturn(craftInv)
+        listener.onPrepareItemCraft(craftEvent)
+        verify(craftInv).result = null
+
+        val carrierId = UUID.randomUUID()
+        val victimId = UUID.randomUUID()
+        val carrier = mockPlayer(carrierId, "Carrier", h.world)
+        val victim = mockPlayer(victimId, "Victim", h.world)
+        `when`(h.server.getPlayer(carrierId)).thenReturn(carrier)
+        `when`(h.server.getPlayer(victimId)).thenReturn(victim)
+        val profile = victim.playerProfile
+        `when`(
+            h.headItemFactory.createHeadItem(eqNonNull(profile), eqNonNull(victimId), eqNonNull("Victim"), anyUuid()),
+        ).thenReturn(headItem)
+        val session = (h.carryManager.capturePlayer(carrier, victim) as CaptureResult.Success).session
+
+        val blockLoc = Location(h.world, 20.0, 64.0, 20.0)
+        val block = mock(Block::class.java)
+        `when`(block.location).thenReturn(blockLoc)
+        h.carryManager.updateLocation(session.sessionId, HeadLocationState.PlacedBlock(BlockPos.from(blockLoc), 0f))
+
+        val pickEvent = mock(PlayerPickBlockEvent::class.java)
+        `when`(pickEvent.block).thenReturn(block)
+        listener.onPickBlock(pickEvent)
+        verify(pickEvent).isCancelled = true
     }
 }

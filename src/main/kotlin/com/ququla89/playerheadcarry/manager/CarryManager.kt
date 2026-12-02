@@ -12,6 +12,7 @@ import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.Server
+import org.bukkit.Sound
 import org.bukkit.block.Block
 import org.bukkit.block.BlockState
 import org.bukkit.block.DoubleChest
@@ -41,6 +42,23 @@ class CarryManager(
     private val sessionStore: SessionStore,
     private val scheduleLater: (Long, Runnable) -> Unit = { delay, task ->
         plugin.server.scheduler.runTaskLater(plugin, task, delay)
+    },
+    private val onCaptureSound: (Player, Player) -> Unit = { carrier, victim ->
+        carrier.world.playSound(carrier.location, Sound.ITEM_BUNDLE_INSERT, 1.0f, 1.2f)
+        carrier.world.playSound(carrier.location, Sound.ENTITY_ITEM_PICKUP, 0.8f, 0.9f)
+        if (victim.world.uid != carrier.world.uid ||
+            victim.location.distanceSquared(carrier.location) > 256.0
+        ) {
+            victim.playSound(victim.location, Sound.ITEM_BUNDLE_INSERT, 1.0f, 1.2f)
+        }
+    },
+    private val onReleaseSound: (Player, Location) -> Unit = { _, releaseLocation ->
+        val world = releaseLocation.world
+        if (world != null) {
+            world.playSound(releaseLocation, Sound.ITEM_BUNDLE_DROP_CONTENTS, 1.0f, 1.0f)
+            world.playSound(releaseLocation, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1.0f, 1.2f)
+            world.playSound(releaseLocation, Sound.ENTITY_ENDERMAN_TELEPORT, 0.5f, 1.3f)
+        }
     },
 ) {
     private val bySessionId = linkedMapOf<UUID, CarrySession>()
@@ -99,6 +117,13 @@ class CarryManager(
             return CaptureResult.Rejected("${victim.name} はすでに持ち運ばれています。")
         }
 
+        if (victim.isInsideVehicle) {
+            victim.leaveVehicle()
+        }
+        if (victim.isSleeping) {
+            victim.wakeup(false)
+        }
+
         val sessionId = UUID.randomUUID()
         val previousMode = if (victim.gameMode == GameMode.SPECTATOR) GameMode.SURVIVAL else victim.gameMode
         val headItem = headItemFactory.createHeadItem(
@@ -119,6 +144,7 @@ class CarryManager(
         registerSession(session)
         carrier.inventory.setItemInMainHand(headItem)
         syncSpectatorView(session)
+        onCaptureSound(carrier, victim)
         saveSessions()
 
         carrier.sendMessage(
@@ -149,6 +175,7 @@ class CarryManager(
         }
 
         session.locationState = newState
+        session.missingInventoryTicks = 0
         if (newState is HeadLocationState.PlacedBlock) {
             byPlacedBlock[newState.pos] = session
         } else if (newState is HeadLocationState.Dropped) {
@@ -315,11 +342,54 @@ class CarryManager(
         )
     }
 
+    fun isPlacedElsewhere(sessionId: UUID, targetPos: BlockPos): Boolean {
+        val session = bySessionId[sessionId] ?: return false
+        val placed = session.locationState as? HeadLocationState.PlacedBlock ?: return false
+        return placed.pos != targetPos
+    }
+
+    fun syncSessionsHeldBy(holderUuid: UUID) {
+        for (session in bySessionId.values.toList()) {
+            if (session.pendingDeath || session.pendingReleaseLocation != null) continue
+            val held = session.locationState as? HeadLocationState.HeldByPlayer ?: continue
+            if (held.holderUuid == holderUuid) {
+                syncSpectatorView(session)
+            }
+        }
+    }
+
+    fun verifyHeldItemPresence(session: CarrySession, increment: Int = 1): Boolean {
+        if (session.pendingDeath || session.pendingReleaseLocation != null) return true
+        val state = session.locationState as? HeadLocationState.HeldByPlayer ?: return true
+        val holder = server.getPlayer(state.holderUuid) ?: return true
+        if (!holder.isOnline || holder.isDead) return true
+
+        val present = headItemFactory.containsSessionInInventory(
+            holder.inventory,
+            holder.itemOnCursor,
+            session.sessionId,
+        )
+        if (present) {
+            session.missingInventoryTicks = 0
+            return true
+        }
+        session.missingInventoryTicks += increment
+        if (session.missingInventoryTicks >= 2) {
+            killVictim(session.sessionId, "頭ブロックが消去されたため死亡しました。")
+            return false
+        }
+        return true
+    }
+
     fun tickSync() {
         for (session in bySessionId.values.toList()) {
             if (session.pendingDeath || session.pendingReleaseLocation != null) continue
             val state = session.locationState
-            if (state is HeadLocationState.Dropped) {
+            if (state is HeadLocationState.HeldByPlayer) {
+                if (!verifyHeldItemPresence(session, 1)) {
+                    continue
+                }
+            } else if (state is HeadLocationState.Dropped) {
                 val itemEntity = server.getEntity(state.itemEntityUuid) as? Item
                 if (itemEntity != null && itemEntity.isValid && !itemEntity.isDead) {
                     val newPos = BlockPos.from(itemEntity.location)
@@ -474,6 +544,7 @@ class CarryManager(
         }
         val msg = notifyReason ?: "頭ブロックから解放されました。"
         victim.sendMessage(Component.text(msg, NamedTextColor.GREEN))
+        onReleaseSound(victim, releaseLocation)
     }
 
     private fun applyDeathToOnlinePlayer(

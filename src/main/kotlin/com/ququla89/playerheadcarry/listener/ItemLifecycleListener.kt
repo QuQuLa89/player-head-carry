@@ -4,6 +4,8 @@ import com.ququla89.playerheadcarry.item.HeadItemFactory
 import com.ququla89.playerheadcarry.manager.CarryManager
 import com.ququla89.playerheadcarry.model.BlockPos
 import com.ququla89.playerheadcarry.model.HeadLocationState
+import io.papermc.paper.block.TileStateInventoryHolder
+import io.papermc.paper.event.entity.EntityEquipmentChangedEvent
 import org.bukkit.entity.Item
 import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
@@ -18,6 +20,7 @@ import org.bukkit.event.entity.ItemSpawnEvent
 import org.bukkit.event.inventory.InventoryPickupItemEvent
 import org.bukkit.event.player.PlayerDropItemEvent
 import org.bukkit.plugin.Plugin
+import java.util.UUID
 
 class ItemLifecycleListener(
     private val plugin: Plugin,
@@ -142,5 +145,44 @@ class ItemLifecycleListener(
         for (sessionId in sessionIds) {
             carryManager.killVictim(sessionId, reason)
         }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    fun onEntityEquipmentChanged(event: EntityEquipmentChangedEvent) {
+        val entity = event.entity
+        if (entity is Player) return
+
+        val removedIds = mutableSetOf<UUID>()
+        for (change in event.equipmentChanges.values) {
+            val newIds = headItemFactory.findSessionIdsInItem(change.newItem())
+            for (id in newIds) {
+                carryManager.updateLocation(id, HeadLocationState.InEntityInventory(entity.uniqueId))
+            }
+            val oldIds = headItemFactory.findSessionIdsInItem(change.oldItem())
+            removedIds.addAll(oldIds - newIds)
+        }
+
+        if (removedIds.isEmpty()) return
+
+        val loc = entity.location.clone()
+        plugin.server.scheduler.runTask(
+            plugin,
+            Runnable {
+                val world = loc.world ?: return@Runnable
+                val cx = loc.blockX
+                val cy = loc.blockY
+                val cz = loc.blockZ
+                for (dx in -4..4) {
+                    for (dy in -2..2) {
+                        for (dz in -4..4) {
+                            val state = world.getBlockAt(cx + dx, cy + dy, cz + dz).state
+                            if (state is TileStateInventoryHolder) {
+                                carryManager.syncInventorySessionLocations(state.inventory)
+                            }
+                        }
+                    }
+                }
+            },
+        )
     }
 }

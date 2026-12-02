@@ -34,7 +34,7 @@ class PlayerHeadCarryPlugin : JavaPlugin() {
 
         val pm = server.pluginManager
         pm.registerEvents(CaptureAndPlaceListener(this, carryManager, headItemFactory), this)
-        pm.registerEvents(SpectatorLockListener(carryManager), this)
+        pm.registerEvents(SpectatorLockListener(this, carryManager), this)
         pm.registerEvents(InventoryTrackListener(this, carryManager, headItemFactory), this)
         pm.registerEvents(ItemLifecycleListener(this, carryManager, headItemFactory), this)
         pm.registerEvents(SessionLifecycleListener(carryManager), this)

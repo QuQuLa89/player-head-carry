@@ -180,4 +180,141 @@ class HeadItemFactory(plugin: Plugin) {
 
         return cloned to extracted
     }
+
+    fun containsSessionInInventory(
+        inventory: Inventory,
+        cursor: ItemStack?,
+        sessionId: UUID,
+    ): Boolean {
+        if (sessionId in findSessionIdsInItem(cursor)) return true
+        for (slot in 0 until inventory.size) {
+            val item = inventory.getItem(slot) ?: continue
+            if (sessionId in findSessionIdsInItem(item)) return true
+        }
+        return false
+    }
+
+    fun countOccurrencesInInventory(
+        inventory: Inventory,
+        cursor: ItemStack?,
+        sessionId: UUID,
+    ): Int {
+        var count = countOccurrencesInItem(cursor, sessionId)
+        for (slot in 0 until inventory.size) {
+            val item = inventory.getItem(slot) ?: continue
+            count += countOccurrencesInItem(item, sessionId)
+        }
+        return count
+    }
+
+    private fun countOccurrencesInItem(item: ItemStack?, sessionId: UUID): Int {
+        if (item == null || item.type == Material.AIR) return 0
+        var count = 0
+        if (extractSessionId(item) == sessionId) {
+            count += item.amount.coerceAtLeast(1)
+        }
+        if (!item.hasItemMeta()) return count
+        val meta = item.itemMeta
+        if (meta is BlockStateMeta) {
+            val state = meta.blockState
+            if (state is ShulkerBox) {
+                for (content in state.inventory.contents) {
+                    count += countOccurrencesInItem(content, sessionId)
+                }
+            }
+        } else if (meta is BundleMeta) {
+            for (bundled in meta.items) {
+                count += countOccurrencesInItem(bundled, sessionId)
+            }
+        }
+        return count
+    }
+
+    fun stripExtraDuplicatesFromInventory(
+        inventory: Inventory,
+        sessionId: UUID,
+        keepFirst: Boolean,
+    ): Int {
+        var kept = !keepFirst
+        var removed = 0
+        for (slot in 0 until inventory.size) {
+            val item = inventory.getItem(slot) ?: continue
+            val (updated, slotRemoved, nowKept) = stripFromItem(item, sessionId, kept)
+            kept = nowKept
+            if (slotRemoved > 0) {
+                inventory.setItem(slot, updated)
+                removed += slotRemoved
+            }
+        }
+        return removed
+    }
+
+    private fun stripFromItem(
+        item: ItemStack?,
+        sessionId: UUID,
+        alreadyKept: Boolean,
+    ): Triple<ItemStack?, Int, Boolean> {
+        if (item == null || item.type == Material.AIR) return Triple(item, 0, alreadyKept)
+        val directId = extractSessionId(item)
+        if (directId == sessionId) {
+            return if (!alreadyKept) {
+                if (item.amount > 1) {
+                    val single = item.clone().apply { amount = 1 }
+                    Triple(single, item.amount - 1, true)
+                } else {
+                    Triple(item, 0, true)
+                }
+            } else {
+                Triple(null, item.amount.coerceAtLeast(1), true)
+            }
+        }
+
+        if (!item.hasItemMeta()) return Triple(item, 0, alreadyKept)
+        val cloned = item.clone()
+        val meta = cloned.itemMeta
+        var kept = alreadyKept
+        var removed = 0
+
+        if (meta is BlockStateMeta) {
+            val state = meta.blockState
+            if (state is ShulkerBox) {
+                val subInv = state.inventory
+                var changed = false
+                for (slot in 0 until subInv.size) {
+                    val subItem = subInv.getItem(slot) ?: continue
+                    val (updatedSub, subRemoved, nowKept) = stripFromItem(subItem, sessionId, kept)
+                    kept = nowKept
+                    if (subRemoved > 0) {
+                        subInv.setItem(slot, updatedSub)
+                        removed += subRemoved
+                        changed = true
+                    }
+                }
+                if (changed) {
+                    meta.blockState = state
+                    cloned.itemMeta = meta
+                }
+            }
+        } else if (meta is BundleMeta) {
+            val newItems = mutableListOf<ItemStack>()
+            var changed = false
+            for (bundled in meta.items) {
+                val (updatedSub, subRemoved, nowKept) = stripFromItem(bundled, sessionId, kept)
+                kept = nowKept
+                if (subRemoved > 0) {
+                    removed += subRemoved
+                    changed = true
+                }
+                if (updatedSub != null && updatedSub.type != Material.AIR) {
+                    newItems.add(updatedSub)
+                }
+            }
+            if (changed) {
+                meta.setItems(newItems)
+                cloned.itemMeta = meta
+            }
+        }
+
+        return Triple(cloned, removed, kept)
+    }
 }

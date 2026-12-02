@@ -15,7 +15,7 @@ data class BlockPos(
         Location(world, x + 0.5, y + 0.5, z + 0.5)
 
     fun toHeadCameraLocation(world: World, yaw: Float): Location =
-        Location(world, x + 0.5, y + 0.35, z + 0.5, yaw, 0f)
+        Location(world, x + 0.5, y + 1.35, z + 0.5, yaw, 0f)
 
     fun chunkKey(): ChunkKey = ChunkKey(worldUuid, x shr 4, z shr 4)
 
@@ -86,4 +86,5 @@ data class CarrySession(
     var pendingDeath: Boolean = false,
     var pendingDeathReason: String? = null,
     var pendingReleaseLocation: StoredLocation? = null,
+    var missingInventoryTicks: Int = 0,
 )
