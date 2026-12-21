@@ -7,9 +7,7 @@ import org.bukkit.event.Listener
 import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.event.player.PlayerQuitEvent
 
-class SessionLifecycleListener(
-    private val carryManager: CarryManager,
-) : Listener {
+class SessionLifecycleListener(private val carryManager: CarryManager) : Listener {
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onPlayerQuit(event: PlayerQuitEvent) {
         carryManager.forceDropFromPlayer(event.player)

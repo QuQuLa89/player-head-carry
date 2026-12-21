@@ -19,9 +19,7 @@ import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.Plugin
 import java.util.UUID
 
-class HeadItemFactory(
-    plugin: Plugin,
-) {
+class HeadItemFactory(plugin: Plugin) {
     val sessionKey: NamespacedKey = NamespacedKey(plugin, "carry_session_id")
     val victimKey: NamespacedKey = NamespacedKey(plugin, "carry_victim_uuid")
 
@@ -54,20 +52,13 @@ class HeadItemFactory(
         return item
     }
 
-    fun createReplacementHead(
-        session: CarrySession,
-        server: Server,
-    ): ItemStack {
+    fun createReplacementHead(session: CarrySession, server: Server): ItemStack {
         val online = server.getPlayer(session.victimUuid)
         val profile = online?.playerProfile ?: server.createProfile(session.victimUuid, session.victimName)
         return createHeadItem(profile, session.victimUuid, session.victimName, session.sessionId)
     }
 
-    fun writeSessionToPdc(
-        pdc: PersistentDataContainer,
-        sessionId: UUID,
-        victimUuid: UUID,
-    ) {
+    fun writeSessionToPdc(pdc: PersistentDataContainer, sessionId: UUID, victimUuid: UUID) {
         pdc.set(sessionKey, PersistentDataType.STRING, sessionId.toString())
         pdc.set(victimKey, PersistentDataType.STRING, victimUuid.toString())
     }
@@ -90,10 +81,7 @@ class HeadItemFactory(
         return result
     }
 
-    private fun collectSessionIds(
-        item: ItemStack?,
-        out: MutableSet<UUID>,
-    ) {
+    private fun collectSessionIds(item: ItemStack?, out: MutableSet<UUID>) {
         if (item == null || item.type == Material.AIR) return
         extractSessionId(item)?.let { out.add(it) }
         if (!item.hasItemMeta()) return
@@ -192,11 +180,7 @@ class HeadItemFactory(
         return cloned to extracted
     }
 
-    fun containsSessionInInventory(
-        inventory: Inventory,
-        cursor: ItemStack?,
-        sessionId: UUID,
-    ): Boolean {
+    fun containsSessionInInventory(inventory: Inventory, cursor: ItemStack?, sessionId: UUID): Boolean {
         if (sessionId in findSessionIdsInItem(cursor)) return true
         for (slot in 0 until inventory.size) {
             val item = inventory.getItem(slot) ?: continue
@@ -205,11 +189,7 @@ class HeadItemFactory(
         return false
     }
 
-    fun countOccurrencesInInventory(
-        inventory: Inventory,
-        cursor: ItemStack?,
-        sessionId: UUID,
-    ): Int {
+    fun countOccurrencesInInventory(inventory: Inventory, cursor: ItemStack?, sessionId: UUID): Int {
         var count = countOccurrencesInItem(cursor, sessionId)
         for (slot in 0 until inventory.size) {
             val item = inventory.getItem(slot) ?: continue
@@ -218,10 +198,7 @@ class HeadItemFactory(
         return count
     }
 
-    private fun countOccurrencesInItem(
-        item: ItemStack?,
-        sessionId: UUID,
-    ): Int {
+    private fun countOccurrencesInItem(item: ItemStack?, sessionId: UUID): Int {
         if (item == null || item.type == Material.AIR) return 0
         var count = 0
         if (extractSessionId(item) == sessionId) {
@@ -244,11 +221,7 @@ class HeadItemFactory(
         return count
     }
 
-    fun stripExtraDuplicatesFromInventory(
-        inventory: Inventory,
-        sessionId: UUID,
-        keepFirst: Boolean,
-    ): Int {
+    fun stripExtraDuplicatesFromInventory(inventory: Inventory, sessionId: UUID, keepFirst: Boolean): Int {
         var kept = !keepFirst
         var removed = 0
         for (slot in 0 until inventory.size) {

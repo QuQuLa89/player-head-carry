@@ -10,16 +10,10 @@ import org.bukkit.command.CommandSender
 import org.bukkit.command.TabCompleter
 import org.bukkit.entity.Player
 
-class PlayerHeadCarryCommand(
-    private val carryManager: CarryManager,
-) : CommandExecutor,
+class PlayerHeadCarryCommand(private val carryManager: CarryManager) :
+    CommandExecutor,
     TabCompleter {
-    override fun onCommand(
-        sender: CommandSender,
-        command: Command,
-        label: String,
-        args: Array<out String>,
-    ): Boolean {
+    override fun onCommand(sender: CommandSender, command: Command, label: String, args: Array<out String>): Boolean {
         if (!sender.hasPermission("playerheadcarry.admin")) {
             sender.sendMessage(Component.text("権限がありません。", NamedTextColor.RED))
             return true
@@ -36,11 +30,17 @@ class PlayerHeadCarryCommand(
                 val stateLabel =
                     when (val st = s.locationState) {
                         is HeadLocationState.HeldByPlayer -> "所持者=${st.holderUuid}"
+
                         is HeadLocationState.InContainer -> "コンテナ=(${st.pos.x}, ${st.pos.y}, ${st.pos.z})"
+
                         is HeadLocationState.InEntityInventory -> "エンティティ=${st.entityUuid}"
+
                         is HeadLocationState.InItemFrame -> "額縁=${st.frameUuid}"
+
                         is HeadLocationState.Dropped -> "ドロップ=(${st.lastPos.x}, ${st.lastPos.y}, ${st.lastPos.z})"
+
                         is HeadLocationState.PlacedBlock -> "設置=(${st.pos.x}, ${st.pos.y}, ${st.pos.z})"
+
                         is HeadLocationState.PendingResolution ->
                             when {
                                 s.pendingDeath -> "死亡予約"
@@ -49,7 +49,10 @@ class PlayerHeadCarryCommand(
                             }
                     }
                 sender.sendMessage(
-                    Component.text("- ${s.victimName} [${s.sessionId.toString().take(8)}]: $stateLabel", NamedTextColor.WHITE),
+                    Component.text(
+                        "- ${s.victimName} [${s.sessionId.toString().take(8)}]: $stateLabel",
+                        NamedTextColor.WHITE,
+                    ),
                 )
             }
             return true
@@ -72,6 +75,7 @@ class PlayerHeadCarryCommand(
             val releaseLocation =
                 when (sender) {
                     is Player -> sender.location
+
                     else ->
                         sender.server.worlds
                             .first()

@@ -57,10 +57,12 @@ class CaptureAndPlaceListener(
                 is CaptureResult.Success -> {
                     event.isCancelled = true
                 }
+
                 is CaptureResult.Rejected -> {
                     player.sendMessage(result.message)
                     event.isCancelled = true
                 }
+
                 is CaptureResult.Ignored -> Unit
             }
             return
@@ -492,5 +494,6 @@ class CaptureAndPlaceListener(
         return headItemFactory.extractSessionId(skull.persistentDataContainer)
     }
 
-    private fun isPlayerHeadBlock(block: Block): Boolean = block.type == Material.PLAYER_HEAD || block.type == Material.PLAYER_WALL_HEAD
+    private fun isPlayerHeadBlock(block: Block): Boolean =
+        block.type == Material.PLAYER_HEAD || block.type == Material.PLAYER_WALL_HEAD
 }

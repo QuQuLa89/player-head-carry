@@ -59,12 +59,12 @@ class InventoryTrackListener(
                     event.click == ClickType.NUMBER_KEY &&
                         player != null &&
                         headItemFactory.findSessionIdsInItem(player.inventory.getItem(event.hotbarButton)).isNotEmpty()
-                ) ||
+                    ) ||
                 (
                     event.click == ClickType.SWAP_OFFHAND &&
                         player != null &&
                         headItemFactory.findSessionIdsInItem(player.inventory.itemInOffHand).isNotEmpty()
-                )
+                    )
 
         if (touchesTracked) {
             val bottom = event.view.bottomInventory
@@ -215,11 +215,13 @@ class InventoryTrackListener(
                     event.isCancelled = true
                 }
             }
+
             is ItemFrame -> {
                 if (headItemFactory.findSessionIdsInItem(entity.item).isNotEmpty()) {
                     event.isCancelled = true
                 }
             }
+
             is ArmorStand -> {
                 val equip = entity.equipment
                 val items =

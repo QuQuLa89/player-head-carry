@@ -132,6 +132,7 @@ class ItemLifecycleListener(
                 EntityRemoveEvent.Cause.OUT_OF_WORLD,
                 EntityRemoveEvent.Cause.EXPLODE,
                 -> true
+
                 else -> false
             }
         if (!isDestructionCause) return

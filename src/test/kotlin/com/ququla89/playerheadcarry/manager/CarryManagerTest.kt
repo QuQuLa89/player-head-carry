@@ -56,10 +56,7 @@ class CarryManagerTest {
         val soundCounter: SoundCounter,
     )
 
-    private class SoundCounter(
-        var captureCalls: Int = 0,
-        var releaseCalls: Int = 0,
-    )
+    private class SoundCounter(var captureCalls: Int = 0, var releaseCalls: Int = 0)
 
     private fun <T> eqNonNull(value: T): T {
         Mockito.eq(value)
@@ -314,7 +311,12 @@ class CarryManagerTest {
         val headItem = mock(ItemStack::class.java)
         val victimProfile = victim.playerProfile
         `when`(
-            h.headItemFactory.createHeadItem(eqNonNull(victimProfile), eqNonNull(victimId), eqNonNull("Victim"), anyUuid()),
+            h.headItemFactory.createHeadItem(
+                eqNonNull(victimProfile),
+                eqNonNull(victimId),
+                eqNonNull("Victim"),
+                anyUuid(),
+            ),
         ).thenReturn(headItem)
 
         val capture = h.carryManager.capturePlayer(carrier, victim) as CaptureResult.Success
