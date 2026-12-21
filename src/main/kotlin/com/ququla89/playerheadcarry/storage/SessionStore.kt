@@ -11,9 +11,7 @@ import org.bukkit.plugin.Plugin
 import java.io.File
 import java.util.UUID
 
-class SessionStore(
-    private val plugin: Plugin,
-) {
+class SessionStore(private val plugin: Plugin) {
     private val file: File = File(plugin.dataFolder, "sessions.yml")
 
     fun save(sessions: Collection<CarrySession>) {
@@ -78,37 +76,40 @@ class SessionStore(
         return loaded
     }
 
-    private fun writeState(
-        sec: ConfigurationSection,
-        state: HeadLocationState,
-    ) {
+    private fun writeState(sec: ConfigurationSection, state: HeadLocationState) {
         when (state) {
             is HeadLocationState.HeldByPlayer -> {
                 sec.set("type", "HELD_BY_PLAYER")
                 sec.set("holder-uuid", state.holderUuid.toString())
             }
+
             is HeadLocationState.InContainer -> {
                 sec.set("type", "IN_CONTAINER")
                 writeBlockPos(sec, state.pos)
             }
+
             is HeadLocationState.InEntityInventory -> {
                 sec.set("type", "IN_ENTITY_INVENTORY")
                 sec.set("entity-uuid", state.entityUuid.toString())
             }
+
             is HeadLocationState.InItemFrame -> {
                 sec.set("type", "IN_ITEM_FRAME")
                 sec.set("frame-uuid", state.frameUuid.toString())
             }
+
             is HeadLocationState.Dropped -> {
                 sec.set("type", "DROPPED")
                 sec.set("item-uuid", state.itemEntityUuid.toString())
                 writeBlockPos(sec, state.lastPos)
             }
+
             is HeadLocationState.PlacedBlock -> {
                 sec.set("type", "PLACED_BLOCK")
                 writeBlockPos(sec, state.pos)
                 sec.set("yaw", state.yaw.toDouble())
             }
+
             is HeadLocationState.PendingResolution -> {
                 sec.set("type", "PENDING_RESOLUTION")
             }
@@ -121,36 +122,39 @@ class SessionStore(
                 val holder = parseUuid(sec.getString("holder-uuid")) ?: return HeadLocationState.PendingResolution
                 HeadLocationState.HeldByPlayer(holder)
             }
+
             "IN_CONTAINER" -> {
                 val pos = readBlockPos(sec) ?: return HeadLocationState.PendingResolution
                 HeadLocationState.InContainer(pos)
             }
+
             "IN_ENTITY_INVENTORY" -> {
                 val entity = parseUuid(sec.getString("entity-uuid")) ?: return HeadLocationState.PendingResolution
                 HeadLocationState.InEntityInventory(entity)
             }
+
             "IN_ITEM_FRAME" -> {
                 val frame = parseUuid(sec.getString("frame-uuid")) ?: return HeadLocationState.PendingResolution
                 HeadLocationState.InItemFrame(frame)
             }
+
             "DROPPED" -> {
                 val itemUuid = parseUuid(sec.getString("item-uuid")) ?: return HeadLocationState.PendingResolution
                 val pos = readBlockPos(sec) ?: return HeadLocationState.PendingResolution
                 HeadLocationState.Dropped(itemUuid, pos)
             }
+
             "PLACED_BLOCK" -> {
                 val pos = readBlockPos(sec) ?: return HeadLocationState.PendingResolution
                 val yaw = sec.getDouble("yaw", 0.0).toFloat()
                 HeadLocationState.PlacedBlock(pos, yaw)
             }
+
             else -> HeadLocationState.PendingResolution
         }
     }
 
-    private fun writeBlockPos(
-        sec: ConfigurationSection,
-        pos: BlockPos,
-    ) {
+    private fun writeBlockPos(sec: ConfigurationSection, pos: BlockPos) {
         sec.set("world-uuid", pos.worldUuid.toString())
         sec.set("x", pos.x)
         sec.set("y", pos.y)
@@ -167,10 +171,7 @@ class SessionStore(
         )
     }
 
-    private fun writeStoredLocation(
-        sec: ConfigurationSection,
-        loc: StoredLocation,
-    ) {
+    private fun writeStoredLocation(sec: ConfigurationSection, loc: StoredLocation) {
         sec.set("world-uuid", loc.worldUuid.toString())
         sec.set("x", loc.x)
         sec.set("y", loc.y)

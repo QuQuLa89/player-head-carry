@@ -3,6 +3,7 @@ import org.gradle.api.file.DuplicatesStrategy
 plugins {
     kotlin("jvm") version "2.4.21"
     id("com.gradleup.shadow") version "9.6.1"
+    id("org.jlleitschuh.gradle.ktlint") version "15.0.1"
 }
 
 group = "com.ququla89"
@@ -26,6 +27,11 @@ dependencies {
 
 kotlin {
     jvmToolchain(25)
+}
+
+ktlint {
+    version.set("1.8.0")
+    verbose.set(true)
 }
 
 tasks {

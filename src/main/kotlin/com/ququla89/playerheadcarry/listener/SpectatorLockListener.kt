@@ -10,10 +10,7 @@ import org.bukkit.event.player.PlayerChangedWorldEvent
 import org.bukkit.event.player.PlayerTeleportEvent
 import org.bukkit.plugin.Plugin
 
-class SpectatorLockListener(
-    private val plugin: Plugin,
-    private val carryManager: CarryManager,
-) : Listener {
+class SpectatorLockListener(private val plugin: Plugin, private val carryManager: CarryManager) : Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onStopSpectating(event: PlayerStopSpectatingEntityEvent) {
         val uuid = event.player.uniqueId
