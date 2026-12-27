@@ -39,6 +39,7 @@ class CarryManager(
     private val chunkTicketManager: ChunkTicketManager,
     private val cameraAnchorManager: CameraAnchorManager,
     private val sessionStore: SessionStore,
+    private val missingTargetTimeoutChecks: Int = 20,
     private val scheduleLater: (Long, Runnable) -> Unit = { delay, task ->
         plugin.server.scheduler.runTaskLater(plugin, task, delay)
     },
@@ -64,6 +65,7 @@ class CarryManager(
     private val byVictimUuid = linkedMapOf<UUID, CarrySession>()
     private val byPlacedBlock = linkedMapOf<BlockPos, CarrySession>()
     private val internalTransitionVictims = mutableSetOf<UUID>()
+    private val pendingTransferChecks = mutableMapOf<UUID, MutableList<() -> Unit>>()
 
     fun loadPersistedSessions() {
         cameraAnchorManager.cleanupOrphanAnchors(server.worlds)
@@ -91,6 +93,26 @@ class CarryManager(
     fun getSessionByVictim(victimUuid: UUID): CarrySession? = byVictimUuid[victimUuid]
 
     fun getSessionByPlacedBlock(pos: BlockPos): CarrySession? = byPlacedBlock[pos]
+
+    fun findSessionsTrackedInEntity(entityUuid: UUID): List<CarrySession> = bySessionId.values.filter { session ->
+        when (val state = session.locationState) {
+            is HeadLocationState.InEntityInventory -> state.entityUuid == entityUuid
+            is HeadLocationState.InItemFrame -> state.frameUuid == entityUuid
+            else -> false
+        }
+    }
+
+    fun registerPendingTransferCheck(playerUuid: UUID, check: () -> Unit) {
+        pendingTransferChecks.getOrPut(playerUuid) { mutableListOf() }.add(check)
+    }
+
+    fun unregisterPendingTransferCheck(playerUuid: UUID, check: () -> Unit) {
+        val list = pendingTransferChecks[playerUuid] ?: return
+        list.remove(check)
+        if (list.isEmpty()) {
+            pendingTransferChecks.remove(playerUuid)
+        }
+    }
 
     fun isVictimLocked(victimUuid: UUID): Boolean {
         val session = byVictimUuid[victimUuid] ?: return false
@@ -177,6 +199,7 @@ class CarryManager(
 
         session.locationState = newState
         session.missingInventoryTicks = 0
+        session.missingTargetTicks = 0
         if (newState is HeadLocationState.PlacedBlock) {
             byPlacedBlock[newState.pos] = session
         } else if (newState is HeadLocationState.Dropped) {
@@ -271,6 +294,17 @@ class CarryManager(
     }
 
     fun forceDropFromPlayer(carrier: Player): Int {
+        // 同一 tick の移動予約チェックを同期的に消化し、移動済みセッションの誤再生成を防ぐ
+        pendingTransferChecks.remove(carrier.uniqueId)?.forEach { check ->
+            check()
+        }
+
+        // 現在開いているコンテナ等も同期的に走査して移動済みセッションの位置を確定させる
+        val openTopInventory = runCatching { carrier.openInventory.topInventory }.getOrNull()
+        if (openTopInventory != null && openTopInventory !== carrier.inventory) {
+            syncInventorySessionLocations(openTopInventory)
+        }
+
         val heldIds =
             bySessionId.values
                 .filter {
@@ -388,28 +422,118 @@ class CarryManager(
     fun tickSync() {
         for (session in bySessionId.values.toList()) {
             if (session.pendingDeath || session.pendingReleaseLocation != null) continue
-            val state = session.locationState
-            if (state is HeadLocationState.HeldByPlayer) {
-                if (!verifyHeldItemPresence(session, 1)) {
-                    continue
-                }
-            } else if (state is HeadLocationState.Dropped) {
-                val itemEntity = server.getEntity(state.itemEntityUuid) as? Item
-                if (itemEntity != null && itemEntity.isValid && !itemEntity.isDead) {
-                    val newPos = BlockPos.from(itemEntity.location)
-                    if (newPos != state.lastPos) {
-                        session.locationState = HeadLocationState.Dropped(state.itemEntityUuid, newPos)
+            when (val state = session.locationState) {
+                is HeadLocationState.HeldByPlayer -> {
+                    if (!verifyHeldItemPresence(session, 1)) {
+                        continue
                     }
-                    chunkTicketManager.pin(
-                        session.sessionId,
-                        itemEntity.world,
-                        itemEntity.location.blockX shr 4,
-                        itemEntity.location.blockZ shr 4,
-                    )
                 }
+
+                is HeadLocationState.PlacedBlock -> {
+                    val world = server.getWorld(state.pos.worldUuid)
+                    if (world != null && world.isChunkLoaded(state.pos.x shr 4, state.pos.z shr 4)) {
+                        val block = world.getBlockAt(state.pos.x, state.pos.y, state.pos.z)
+                        if (block.type != Material.PLAYER_HEAD && block.type != Material.PLAYER_WALL_HEAD) {
+                            releasePlayer(
+                                sessionId = session.sessionId,
+                                releaseLocation = state.pos.toCenterLocation(world),
+                                removePlacedBlock = false,
+                                notifyReason = "設置されていた頭ブロックが消失したため解放されました。",
+                            )
+                            continue
+                        }
+                        session.missingTargetTicks = 0
+                    }
+                }
+
+                is HeadLocationState.Dropped -> {
+                    val itemEntity = server.getEntity(state.itemEntityUuid) as? Item
+                    if (itemEntity != null && itemEntity.isValid && !itemEntity.isDead) {
+                        session.missingTargetTicks = 0
+                        val newPos = BlockPos.from(itemEntity.location)
+                        if (newPos != state.lastPos) {
+                            session.locationState = HeadLocationState.Dropped(state.itemEntityUuid, newPos)
+                        }
+                        chunkTicketManager.pin(
+                            session.sessionId,
+                            itemEntity.world,
+                            itemEntity.location.blockX shr 4,
+                            itemEntity.location.blockZ shr 4,
+                        )
+                    } else {
+                        session.missingTargetTicks++
+                        if (session.missingTargetTicks >= missingTargetTimeoutChecks) {
+                            releaseUnreachableSession(
+                                session = session,
+                                fallbackPos = state.lastPos,
+                                reason = "ドロップされた頭ブロックが見失われたため解放されました。",
+                            )
+                            continue
+                        }
+                    }
+                }
+
+                is HeadLocationState.InEntityInventory -> {
+                    val entity = server.getEntity(state.entityUuid)
+                    if (entity != null && entity.isValid && !entity.isDead) {
+                        session.missingTargetTicks = 0
+                    } else {
+                        session.missingTargetTicks++
+                        if (session.missingTargetTicks >= missingTargetTimeoutChecks) {
+                            releaseUnreachableSession(
+                                session = session,
+                                fallbackPos = null,
+                                reason = "頭ブロックを保持していたエンティティが見失われたため解放されました。",
+                            )
+                            continue
+                        }
+                    }
+                }
+
+                is HeadLocationState.InItemFrame -> {
+                    val frame = server.getEntity(state.frameUuid)
+                    if (frame != null && frame.isValid && !frame.isDead) {
+                        session.missingTargetTicks = 0
+                    } else {
+                        session.missingTargetTicks++
+                        if (session.missingTargetTicks >= missingTargetTimeoutChecks) {
+                            releaseUnreachableSession(
+                                session = session,
+                                fallbackPos = null,
+                                reason = "頭ブロックを保持していた額縁が見失われたため解放されました。",
+                            )
+                            continue
+                        }
+                    }
+                }
+
+                is HeadLocationState.InContainer,
+                is HeadLocationState.PendingResolution,
+                -> Unit
             }
             syncSpectatorView(session)
         }
+    }
+
+    private fun releaseUnreachableSession(session: CarrySession, fallbackPos: BlockPos?, reason: String) {
+        val releaseLocation =
+            fallbackPos?.let { pos -> server.getWorld(pos.worldUuid)?.let { pos.toCenterLocation(it) } }
+                ?: server.getPlayer(session.victimUuid)?.location
+                ?: server.worlds.firstOrNull()?.spawnLocation
+        if (releaseLocation != null) {
+            releasePlayer(
+                sessionId = session.sessionId,
+                releaseLocation = releaseLocation,
+                removePlacedBlock = false,
+                notifyReason = reason,
+            )
+            return
+        }
+        chunkTicketManager.unpin(session.sessionId)
+        cameraAnchorManager.removeAnchor(session.cameraAnchorUuid)
+        session.cameraAnchorUuid = null
+        unregisterSession(session)
+        saveSessions()
     }
 
     fun syncSpectatorView(session: CarrySession) {
@@ -467,6 +591,7 @@ class CarryManager(
     }
 
     fun shutdown() {
+        pendingTransferChecks.clear()
         for (session in bySessionId.values) {
             cameraAnchorManager.removeAnchor(session.cameraAnchorUuid)
             session.cameraAnchorUuid = null

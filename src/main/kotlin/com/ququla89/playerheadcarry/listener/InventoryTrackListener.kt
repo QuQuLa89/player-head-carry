@@ -68,11 +68,20 @@ class InventoryTrackListener(
 
         if (touchesTracked) {
             val bottom = event.view.bottomInventory
+            val syncTask = {
+                carryManager.syncInventorySessionLocations(top)
+                carryManager.syncInventorySessionLocations(bottom)
+            }
+            if (player != null) {
+                carryManager.registerPendingTransferCheck(player.uniqueId, syncTask)
+            }
             plugin.server.scheduler.runTask(
                 plugin,
                 Runnable {
-                    carryManager.syncInventorySessionLocations(top)
-                    carryManager.syncInventorySessionLocations(bottom)
+                    if (player != null) {
+                        carryManager.unregisterPendingTransferCheck(player.uniqueId, syncTask)
+                    }
+                    syncTask()
                 },
             )
         }
@@ -141,11 +150,21 @@ class InventoryTrackListener(
         }
 
         val bottom = event.view.bottomInventory
+        val player = event.whoClicked as? Player
+        val syncTask = {
+            carryManager.syncInventorySessionLocations(top)
+            carryManager.syncInventorySessionLocations(bottom)
+        }
+        if (player != null) {
+            carryManager.registerPendingTransferCheck(player.uniqueId, syncTask)
+        }
         plugin.server.scheduler.runTask(
             plugin,
             Runnable {
-                carryManager.syncInventorySessionLocations(top)
-                carryManager.syncInventorySessionLocations(bottom)
+                if (player != null) {
+                    carryManager.unregisterPendingTransferCheck(player.uniqueId, syncTask)
+                }
+                syncTask()
             },
         )
     }

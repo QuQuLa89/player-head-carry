@@ -86,10 +86,8 @@ class CaptureAndPlaceListener(
             val candidateIds = mainIds + offIds
             if (candidateIds.isEmpty()) return
 
-            plugin.server.scheduler.runTask(
-                plugin,
-                Runnable {
-                    if (!clicked.isValid || clicked.isDead) return@Runnable
+            val syncTask = {
+                if (clicked.isValid && !clicked.isDead) {
                     val framedIds = headItemFactory.findSessionIdsInItem(clicked.item)
                     for (id in framedIds) {
                         carryManager.updateLocation(id, HeadLocationState.InItemFrame(clicked.uniqueId))
@@ -97,6 +95,14 @@ class CaptureAndPlaceListener(
                             headItemFactory.stripExtraDuplicatesFromInventory(player.inventory, id, keepFirst = false)
                         }
                     }
+                }
+            }
+            carryManager.registerPendingTransferCheck(player.uniqueId, syncTask)
+            plugin.server.scheduler.runTask(
+                plugin,
+                Runnable {
+                    carryManager.unregisterPendingTransferCheck(player.uniqueId, syncTask)
+                    syncTask()
                 },
             )
         }
@@ -111,10 +117,8 @@ class CaptureAndPlaceListener(
         val candidateIds = playerIds + standIds
         if (candidateIds.isEmpty()) return
 
-        plugin.server.scheduler.runTask(
-            plugin,
-            Runnable {
-                if (!stand.isValid || stand.isDead) return@Runnable
+        val syncTask = {
+            if (stand.isValid && !stand.isDead) {
                 val standEquipIds = collectArmorStandSessionIds(stand)
                 for (id in standEquipIds) {
                     carryManager.updateLocation(id, HeadLocationState.InEntityInventory(stand.uniqueId))
@@ -123,6 +127,14 @@ class CaptureAndPlaceListener(
                     }
                 }
                 carryManager.syncInventorySessionLocations(player.inventory)
+            }
+        }
+        carryManager.registerPendingTransferCheck(player.uniqueId, syncTask)
+        plugin.server.scheduler.runTask(
+            plugin,
+            Runnable {
+                carryManager.unregisterPendingTransferCheck(player.uniqueId, syncTask)
+                syncTask()
             },
         )
     }
@@ -131,33 +143,40 @@ class CaptureAndPlaceListener(
     fun onBlockPlace(event: BlockPlaceEvent) {
         val item = event.itemInHand
         val player = event.player
+        val directSessionId = headItemFactory.extractSessionId(item) ?: return
+        val session = carryManager.getSession(directSessionId)
+        val targetPos = BlockPos.from(event.blockPlaced.location)
+        if (session == null ||
+            session.pendingDeath ||
+            session.pendingReleaseLocation != null ||
+            carryManager.isPlacedElsewhere(directSessionId, targetPos)
+        ) {
+            event.isCancelled = true
+            player.sendMessage(
+                Component.text("この頭ブロックは無効か、すでに別の場所に存在します。", NamedTextColor.RED),
+            )
+            plugin.server.scheduler.runTask(
+                plugin,
+                Runnable {
+                    headItemFactory.stripExtraDuplicatesFromInventory(
+                        player.inventory,
+                        directSessionId,
+                        keepFirst = false,
+                    )
+                },
+            )
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onBlockPlaceMonitor(event: BlockPlaceEvent) {
+        val item = event.itemInHand
+        val player = event.player
         val directSessionId = headItemFactory.extractSessionId(item)
         if (directSessionId != null) {
-            val session = carryManager.getSession(directSessionId)
             val targetPos = BlockPos.from(event.blockPlaced.location)
-            if (session == null ||
-                session.pendingDeath ||
-                session.pendingReleaseLocation != null ||
-                carryManager.isPlacedElsewhere(directSessionId, targetPos)
-            ) {
-                event.isCancelled = true
-                player.sendMessage(
-                    Component.text("この頭ブロックは無効か、すでに別の場所に存在します。", NamedTextColor.RED),
-                )
-                plugin.server.scheduler.runTask(
-                    plugin,
-                    Runnable {
-                        headItemFactory.stripExtraDuplicatesFromInventory(
-                            player.inventory,
-                            directSessionId,
-                            keepFirst = false,
-                        )
-                    },
-                )
-                return
-            }
-
-            carryManager.placeHeadBlock(directSessionId, event.blockPlaced)
+            if (carryManager.isPlacedElsewhere(directSessionId, targetPos)) return
+            if (!carryManager.placeHeadBlock(directSessionId, event.blockPlaced)) return
             if (player.gameMode == GameMode.CREATIVE) {
                 plugin.server.scheduler.runTask(
                     plugin,
@@ -203,19 +222,13 @@ class CaptureAndPlaceListener(
         val player = event.player
 
         if (player.isSneaking && isPlayerHeadBlock(block)) {
-            val sessionId = resolveSessionIdFromPlacedBlock(block) ?: return
-            event.isCancelled = true
-            val releaseLoc =
-                block.location.clone().add(0.5, 0.0, 0.5).apply {
-                    yaw = player.location.yaw
-                    pitch = 0f
-                }
-            carryManager.releasePlayer(
-                sessionId = sessionId,
-                releaseLocation = releaseLoc,
-                removePlacedBlock = true,
-                notifyReason = "${player.name} によって再スポーンしました。",
-            )
+            resolveSessionIdFromPlacedBlock(block) ?: return
+            if (!player.hasPermission("playerheadcarry.use")) {
+                event.isCancelled = true
+                player.sendMessage(
+                    Component.text("この操作を行う権限がありません。", NamedTextColor.RED),
+                )
+            }
             return
         }
 
@@ -232,33 +245,63 @@ class CaptureAndPlaceListener(
                 }
             if (handIds.isEmpty() && !containerHasTracked) return
 
+            val syncTask = {
+                val movedIntoContainers = mutableSetOf<UUID>()
+                for (targetBlock in relatedBlocks) {
+                    val refreshed = targetBlock.state as? TileStateInventoryHolder ?: continue
+                    carryManager.syncInventorySessionLocations(refreshed.inventory)
+                    for (item in refreshed.inventory.contents) {
+                        movedIntoContainers.addAll(headItemFactory.findSessionIdsInItem(item))
+                    }
+                }
+                if (player.gameMode == GameMode.CREATIVE) {
+                    for (id in movedIntoContainers) {
+                        headItemFactory.stripExtraDuplicatesFromInventory(
+                            player.inventory,
+                            id,
+                            keepFirst = false,
+                        )
+                    }
+                }
+                carryManager.syncInventorySessionLocations(player.inventory)
+            }
+            carryManager.registerPendingTransferCheck(player.uniqueId, syncTask)
             plugin.server.scheduler.runTask(
                 plugin,
                 Runnable {
-                    val movedIntoContainers = mutableSetOf<UUID>()
-                    for (targetBlock in relatedBlocks) {
-                        val refreshed = targetBlock.state as? TileStateInventoryHolder ?: continue
-                        carryManager.syncInventorySessionLocations(refreshed.inventory)
-                        for (item in refreshed.inventory.contents) {
-                            movedIntoContainers.addAll(headItemFactory.findSessionIdsInItem(item))
-                        }
-                    }
-                    if (player.gameMode == GameMode.CREATIVE) {
-                        for (id in movedIntoContainers) {
-                            headItemFactory.stripExtraDuplicatesFromInventory(
-                                player.inventory,
-                                id,
-                                keepFirst = false,
-                            )
-                        }
-                    }
-                    carryManager.syncInventorySessionLocations(player.inventory)
+                    carryManager.unregisterPendingTransferCheck(player.uniqueId, syncTask)
+                    syncTask()
                 },
             )
         }
     }
 
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onInteractBlockRelease(event: PlayerInteractEvent) {
+        if (event.action != Action.RIGHT_CLICK_BLOCK) return
+        if (event.hand != EquipmentSlot.HAND) return
+
+        val block = event.clickedBlock ?: return
+        val player = event.player
+        if (!player.isSneaking || !isPlayerHeadBlock(block)) return
+        if (!player.hasPermission("playerheadcarry.use")) return
+
+        val sessionId = resolveSessionIdFromPlacedBlock(block) ?: return
+        event.isCancelled = true
+        val releaseLoc =
+            block.location.clone().add(0.5, 0.0, 0.5).apply {
+                yaw = player.location.yaw
+                pitch = 0f
+            }
+        carryManager.releasePlayer(
+            sessionId = sessionId,
+            releaseLocation = releaseLoc,
+            removePlacedBlock = true,
+            notifyReason = "${player.name} によって再スポーンしました。",
+        )
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onBlockBreak(event: BlockBreakEvent) {
         if (event.player.gameMode != GameMode.CREATIVE) return
         val block = event.block
@@ -300,7 +343,7 @@ class CaptureAndPlaceListener(
         }
     }
 
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onHangingBreakByEntity(event: HangingBreakByEntityEvent) {
         val frame = event.entity as? ItemFrame ?: return
         val remover = event.remover as? Player ?: return
@@ -308,7 +351,7 @@ class CaptureAndPlaceListener(
         dropFrameHeadIfPresent(frame)
     }
 
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onCreativeEntityDamage(event: EntityDamageByEntityEvent) {
         val damager = event.damager as? Player ?: return
         if (damager.gameMode != GameMode.CREATIVE) return
@@ -343,7 +386,7 @@ class CaptureAndPlaceListener(
         }
     }
 
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onBlockDropItem(event: BlockDropItemEvent) {
         val pos = BlockPos.from(event.block.location)
         val state = event.blockState
@@ -390,31 +433,31 @@ class CaptureAndPlaceListener(
         }
     }
 
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onBlockFromTo(event: BlockFromToEvent) {
         handleNaturalBreakIfPlacedHead(event.toBlock)
     }
 
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onPistonExtend(event: BlockPistonExtendEvent) {
         for (block in event.blocks) {
             handleNaturalBreakIfPlacedHead(block)
         }
     }
 
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onPistonRetract(event: BlockPistonRetractEvent) {
         for (block in event.blocks) {
             handleNaturalBreakIfPlacedHead(block)
         }
     }
 
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onBlockExplode(event: BlockExplodeEvent) {
         handleExplosionBlocks(event.blockList())
     }
 
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onEntityExplode(event: EntityExplodeEvent) {
         handleExplosionBlocks(event.blockList())
     }

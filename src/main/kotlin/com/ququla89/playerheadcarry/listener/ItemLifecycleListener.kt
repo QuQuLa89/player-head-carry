@@ -6,7 +6,10 @@ import com.ququla89.playerheadcarry.model.BlockPos
 import com.ququla89.playerheadcarry.model.HeadLocationState
 import io.papermc.paper.block.TileStateInventoryHolder
 import io.papermc.paper.event.entity.EntityEquipmentChangedEvent
+import org.bukkit.entity.Entity
 import org.bukkit.entity.Item
+import org.bukkit.entity.ItemFrame
+import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
@@ -19,6 +22,8 @@ import org.bukkit.event.entity.ItemMergeEvent
 import org.bukkit.event.entity.ItemSpawnEvent
 import org.bukkit.event.inventory.InventoryPickupItemEvent
 import org.bukkit.event.player.PlayerDropItemEvent
+import org.bukkit.inventory.InventoryHolder
+import org.bukkit.inventory.ItemStack
 import org.bukkit.plugin.Plugin
 import java.util.UUID
 
@@ -124,31 +129,103 @@ class ItemLifecycleListener(
 
     @EventHandler(priority = EventPriority.MONITOR)
     fun onEntityRemove(event: EntityRemoveEvent) {
-        val item = event.entity as? Item ?: return
-        val isDestructionCause =
+        val entity = event.entity
+        if (entity is Item) {
+            val isDestructionCause =
+                when (event.cause) {
+                    EntityRemoveEvent.Cause.DEATH,
+                    EntityRemoveEvent.Cause.DESPAWN,
+                    EntityRemoveEvent.Cause.OUT_OF_WORLD,
+                    EntityRemoveEvent.Cause.EXPLODE,
+                    -> true
+
+                    else -> false
+                }
+            if (!isDestructionCause) return
+
+            val sessionIds = headItemFactory.findSessionIdsInItem(entity.itemStack)
+            if (sessionIds.isEmpty()) return
+
+            val reason =
+                if (event.cause == EntityRemoveEvent.Cause.DESPAWN) {
+                    "頭ブロックが5分経過してロストしたため死亡しました。"
+                } else {
+                    "頭ブロックが消滅したため死亡しました。"
+                }
+            for (sessionId in sessionIds) {
+                carryManager.killVictim(sessionId, reason)
+            }
+            return
+        }
+
+        if (entity is Player) return
+
+        val isEntityDestructionCause =
             when (event.cause) {
                 EntityRemoveEvent.Cause.DEATH,
                 EntityRemoveEvent.Cause.DESPAWN,
                 EntityRemoveEvent.Cause.OUT_OF_WORLD,
                 EntityRemoveEvent.Cause.EXPLODE,
+                EntityRemoveEvent.Cause.PLUGIN,
                 -> true
 
                 else -> false
             }
-        if (!isDestructionCause) return
+        if (!isEntityDestructionCause) return
 
-        val sessionIds = headItemFactory.findSessionIdsInItem(item.itemStack)
-        if (sessionIds.isEmpty()) return
+        val itemSessionIds = collectEntitySessionIds(entity)
+        val trackedSessionIds = carryManager.findSessionsTrackedInEntity(entity.uniqueId).map { it.sessionId }
+        val candidateIds = itemSessionIds + trackedSessionIds
+        if (candidateIds.isEmpty()) return
 
-        val reason =
-            if (event.cause == EntityRemoveEvent.Cause.DESPAWN) {
-                "頭ブロックが5分経過してロストしたため死亡しました。"
-            } else {
-                "頭ブロックが消滅したため死亡しました。"
-            }
-        for (sessionId in sessionIds) {
-            carryManager.killVictim(sessionId, reason)
+        for (sessionId in candidateIds) {
+            val session = carryManager.getSession(sessionId) ?: continue
+            if (session.pendingDeath || session.pendingReleaseLocation != null) continue
+            if (session.locationState is HeadLocationState.Dropped) continue
+            val trackedOnThisEntity =
+                when (val state = session.locationState) {
+                    is HeadLocationState.InEntityInventory -> state.entityUuid == entity.uniqueId
+                    is HeadLocationState.InItemFrame -> state.frameUuid == entity.uniqueId
+                    else -> false
+                }
+            if (!trackedOnThisEntity && sessionId !in itemSessionIds) continue
+            carryManager.releasePlayer(
+                sessionId = sessionId,
+                releaseLocation = entity.location,
+                removePlacedBlock = false,
+                notifyReason = "頭ブロックを保持していたエンティティが消滅したため解放されました。",
+            )
         }
+    }
+
+    private fun collectEntitySessionIds(entity: Entity): Set<UUID> {
+        val result = linkedSetOf<UUID>()
+        if (entity is ItemFrame) {
+            result.addAll(headItemFactory.findSessionIdsInItem(entity.item))
+        }
+        if (entity is LivingEntity) {
+            val equip = entity.equipment
+            if (equip != null) {
+                val items =
+                    listOf<ItemStack?>(
+                        equip.helmet,
+                        equip.chestplate,
+                        equip.leggings,
+                        equip.boots,
+                        equip.itemInMainHand,
+                        equip.itemInOffHand,
+                    )
+                for (item in items) {
+                    result.addAll(headItemFactory.findSessionIdsInItem(item))
+                }
+            }
+        }
+        if (entity is InventoryHolder) {
+            for (item in entity.inventory.contents) {
+                result.addAll(headItemFactory.findSessionIdsInItem(item))
+            }
+        }
+        return result
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
