@@ -85,6 +85,7 @@ class CarryManagerTest {
         val world = mock(World::class.java)
         `when`(plugin.server).thenReturn(server)
         `when`(world.uid).thenReturn(worldUuid)
+        `when`(world.pvp).thenReturn(true)
         `when`(server.getWorld(worldUuid)).thenReturn(world)
 
         val headItemFactory = mock(HeadItemFactory::class.java)

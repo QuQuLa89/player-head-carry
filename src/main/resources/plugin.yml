@@ -15,8 +15,12 @@ permissions:
   playerheadcarry.use:
     description: プレイヤーを頭ブロック化して持ち運ぶ基本利用権限
     default: true
+  playerheadcarry.exempt:
+    description: 頭ブロック化の対象から免除される権限
+    default: op
   playerheadcarry.admin:
     description: 持ち運び状態の閲覧および強制解放の管理権限
     default: op
     children:
       playerheadcarry.use: true
+      playerheadcarry.exempt: true

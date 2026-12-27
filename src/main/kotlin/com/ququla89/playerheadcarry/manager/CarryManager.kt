@@ -134,6 +134,18 @@ class CarryManager(
         }
         if (victim.hasMetadata("NPC")) return CaptureResult.Ignored
         if (victim.isDead) return CaptureResult.Ignored
+        if (victim.gameMode == GameMode.CREATIVE || victim.gameMode == GameMode.SPECTATOR) {
+            return CaptureResult.Rejected("${victim.name} は現在のゲームモードのため頭ブロック化できません。")
+        }
+        if (victim.isInvulnerable) {
+            return CaptureResult.Rejected("${victim.name} は無敵状態のため頭ブロック化できません。")
+        }
+        if (victim.hasPermission("playerheadcarry.exempt")) {
+            return CaptureResult.Rejected("${victim.name} は頭ブロック化の免除対象のため持ち運べません。")
+        }
+        if (!victim.world.pvp) {
+            return CaptureResult.Rejected("このワールドでは PvP が無効のため頭ブロック化できません。")
+        }
         if (byVictimUuid.containsKey(victim.uniqueId)) {
             return CaptureResult.Rejected("${victim.name} はすでに持ち運ばれています。")
         }
@@ -289,6 +301,45 @@ class CarryManager(
             session.pendingDeath = true
             session.pendingDeathReason = reason
         }
+        saveSessions()
+        return true
+    }
+
+    fun handleVictimDeath(victim: Player): Boolean {
+        if (isInternalTransition(victim.uniqueId)) return false
+        val session = byVictimUuid[victim.uniqueId] ?: return false
+
+        val currentState = session.locationState
+        if (currentState is HeadLocationState.PlacedBlock) {
+            val world = server.getWorld(currentState.pos.worldUuid)
+            val block = world?.getBlockAt(currentState.pos.x, currentState.pos.y, currentState.pos.z)
+            if (block != null && (block.type == Material.PLAYER_HEAD || block.type == Material.PLAYER_WALL_HEAD)) {
+                block.type = Material.AIR
+            }
+            byPlacedBlock.remove(currentState.pos)
+        } else if (currentState is HeadLocationState.HeldByPlayer) {
+            val holder = server.getPlayer(currentState.holderUuid)
+            if (holder != null && holder.isOnline) {
+                headItemFactory.stripExtraDuplicatesFromInventory(
+                    holder.inventory,
+                    session.sessionId,
+                    keepFirst = false,
+                )
+            }
+        }
+
+        chunkTicketManager.unpin(session.sessionId)
+        cameraAnchorManager.removeAnchor(session.cameraAnchorUuid)
+        session.cameraAnchorUuid = null
+
+        internalTransition(victim.uniqueId) {
+            if (victim.spectatorTarget != null) {
+                victim.spectatorTarget = null
+            }
+            victim.gameMode = session.previousGameMode
+        }
+
+        unregisterSession(session)
         saveSessions()
         return true
     }
