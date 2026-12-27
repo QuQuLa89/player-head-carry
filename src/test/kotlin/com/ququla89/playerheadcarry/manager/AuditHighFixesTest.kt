@@ -84,6 +84,7 @@ class AuditHighFixesTest {
         `when`(plugin.server).thenReturn(server)
         `when`(server.scheduler).thenReturn(scheduler)
         `when`(world.uid).thenReturn(worldUuid)
+        `when`(world.pvp).thenReturn(true)
         `when`(server.getWorld(worldUuid)).thenReturn(world)
         `when`(server.worlds).thenReturn(listOf(world))
         `when`(world.spawnLocation).thenReturn(Location(world, 0.0, 64.0, 0.0))
