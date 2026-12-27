@@ -73,4 +73,5 @@ data class CarrySession(
     var pendingDeathReason: String? = null,
     var pendingReleaseLocation: StoredLocation? = null,
     var missingInventoryTicks: Int = 0,
+    var missingTargetTicks: Int = 0,
 )
