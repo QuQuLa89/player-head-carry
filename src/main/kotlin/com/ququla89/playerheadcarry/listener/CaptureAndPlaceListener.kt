@@ -248,6 +248,7 @@ class CaptureAndPlaceListener(
             val syncTask = {
                 val movedIntoContainers = mutableSetOf<UUID>()
                 for (targetBlock in relatedBlocks) {
+                    if (!targetBlock.world.isChunkLoaded(targetBlock.x shr 4, targetBlock.z shr 4)) continue
                     val refreshed = targetBlock.state as? TileStateInventoryHolder ?: continue
                     carryManager.syncInventorySessionLocations(refreshed.inventory)
                     for (item in refreshed.inventory.contents) {
@@ -494,9 +495,16 @@ class CaptureAndPlaceListener(
 
     private fun collectNearbyShelves(origin: Block): List<Block> {
         val result = mutableListOf<Block>()
+        val world = origin.world
+        val ox = origin.x
+        val oy = origin.y
+        val oz = origin.z
         for (dx in -2..2) {
+            val bx = ox + dx
             for (dz in -2..2) {
-                val candidate = origin.getRelative(dx, 0, dz)
+                val bz = oz + dz
+                if (!world.isChunkLoaded(bx shr 4, bz shr 4)) continue
+                val candidate = world.getBlockAt(bx, oy, bz)
                 if (candidate.state is Shelf) {
                     result.add(candidate)
                 }
