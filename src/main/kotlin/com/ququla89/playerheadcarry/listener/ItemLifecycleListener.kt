@@ -254,9 +254,12 @@ class ItemLifecycleListener(
                 val cy = loc.blockY
                 val cz = loc.blockZ
                 for (dx in -4..4) {
-                    for (dy in -2..2) {
-                        for (dz in -4..4) {
-                            val state = world.getBlockAt(cx + dx, cy + dy, cz + dz).state
+                    val bx = cx + dx
+                    for (dz in -4..4) {
+                        val bz = cz + dz
+                        if (!world.isChunkLoaded(bx shr 4, bz shr 4)) continue
+                        for (dy in -2..2) {
+                            val state = world.getBlockAt(bx, cy + dy, bz).state
                             if (state is TileStateInventoryHolder) {
                                 carryManager.syncInventorySessionLocations(state.inventory)
                             }
